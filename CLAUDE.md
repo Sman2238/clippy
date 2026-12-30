@@ -1,0 +1,29 @@
+# Auto Clipper
+
+Autonomous video clipping agent, controlled by Telegram (Discord optional), running on the user's Linux server in `/opt/auto-clipper`.
+Not a website. Start with ARCHITECTURE.md; status and TODO live in DEVELOPMENT_ROADMAP.md: keep both current.
+
+## Commands
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python deploy/fetch_models.py --whisper
+deploy/dev_services.sh start          # PostgreSQL :5440 and Redis :6390, throwaway
+.venv/bin/pytest -m "not slow"        # needs ffmpeg and espeak-ng
+.venv/bin/pytest                      # everything; ~5 min on 4 cores
+.venv/bin/alembic revision --autogenerate -m "..."   # after changing database/models.py
+```
+
+Set `PYTEST_SUITE=a..g` to run test files side by side: each letter gets its own database.
+
+## Rules
+
+- Never delete or modify an original video except through the approval flow in `tools/registry.py`.
+- The model gets no shell and no raw paths. New abilities go through the registry; publishing, spending or destroying needs `sensitive=True`.
+- Only `tools/ffmpeg.py` starts processes, always with argument lists. User text never enters a filter graph or an unescaped ASS line.
+- Every user- or model-supplied path goes through `tools/files.py`, every URL through `tools/download.py`.
+- Claude chooses sentences; code computes timestamps.
+- Workers write through `Runner._update` (ownership token). Long steps must poll `cancelled` and checkpoint when done.
+- Secrets only in `.env`. Tests must not call real APIs; `tests/fakes.py` speaks the wire formats.
+- On the server, stay away from `trading-api` and everything else that is not `auto-clipper-*`.
+- Don't call something working until a test or a real run shows it.

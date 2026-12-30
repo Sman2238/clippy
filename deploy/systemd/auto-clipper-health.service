@@ -1,0 +1,21 @@
+[Unit]
+Description=Auto Clipper: health check
+After=auto-clipper-postgres.service auto-clipper-redis.service
+
+[Service]
+Type=oneshot
+User=autoclipper
+WorkingDirectory=/opt/auto-clipper
+ExecStart=/opt/auto-clipper/.venv/bin/python -m workers.health --notify
+ReadWritePaths=/opt/auto-clipper/storage /opt/auto-clipper/logs /var/lib/auto-clipper
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+UMask=0027

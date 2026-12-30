@@ -1,0 +1,15 @@
+.venv
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/*
+storage/uploads/*
+storage/processing/*
+storage/completed/*
+storage/failed/*
+storage/backups/
+models/*
+assets/music/*
+assets/logos/*
+!**/.gitkeep

@@ -1,0 +1,32 @@
+[Unit]
+Description=Auto Clipper: PostgreSQL (own cluster, 127.0.0.1:5440)
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=autoclipper
+ExecStart=@PGBIN@/postgres -D /var/lib/auto-clipper/postgres
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStartSec=300
+TimeoutStopSec=120
+Restart=always
+RestartSec=3
+OOMScoreAdjust=-500
+ReadWritePaths=/var/lib/auto-clipper
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
