@@ -1,13 +1,14 @@
 """The conversational agent: understands a message, reasons, and acts through the tool registry."""
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from agent import memory, service
+from agent import memory, service, story_service
 from agent.llm import LLM
 from config.settings import get_settings
 from database.models import Approval, ChatMessage
@@ -25,6 +26,9 @@ How you work:
 delivers by itself; progress and finished clips arrive in the chat without you. After starting one, say briefly what you set up.
 - Act on clear requests without asking for confirmation. Ask one short question only when a wrong guess would waste a long job, for \
 example when there are several videos and it is unclear which one is meant.
+- Gaming Story Mode (create_story): the user sends gameplay footage plus a narration recording or a written script and gets one fast-cut story \
+video with word-by-word captions. Pass a script word for word. For requests like "make the captions bigger" or "use faster cuts" about a story, \
+use edit_story with values relative to its current settings; it only re-renders what changes. Lasting wishes are preferences named story.<setting>.
 - Pass only the settings the user mentioned; remembered preferences and sensible defaults fill in the rest. "30-60 seconds" means \
 min_seconds 30 and max_seconds 60. Vertical is 9:16, square 1:1, landscape 16:9.
 - When the user states a lasting preference or rule ("always", "from now on", "I prefer"), save it with remember.
@@ -60,6 +64,12 @@ def _situation(owner: str) -> str:
     lines += [f"- {m.kind} {m.key}: {m.value}" for m in mem] or ["- (empty)"]
     lines += ["Newest videos:"] + ([f"- {v.id} “{v.name}” {v.duration / 60:.1f} min" for v in service.list_videos(owner, 5)] or ["- (none)"])
     lines += ["Recent jobs:"] + ([f"- {j.id} {j.kind} {j.status} {j.progress:.0f}% {j.stage}" for j in service.list_jobs(owner, 5)] or ["- (none)"])
+    if waiting := story_service.waiting_footage(owner):
+        lines.append(f"Gameplay not used in a story yet: {', '.join(v.id for v in waiting)}")
+    if n := story_service.waiting_narration(owner):
+        lines.append(f"Narration waiting for a story: {n.id} “{n.name}” {n.duration:.0f} s")
+    if done := story_service.list_stories(owner, 1):
+        lines.append(f"Latest story: {json.dumps(story_service.summary(done[0]), ensure_ascii=False)}")
     return "\n".join(lines)
 
 

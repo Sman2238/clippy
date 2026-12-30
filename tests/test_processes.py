@@ -85,6 +85,27 @@ def test_video_upload_through_telegram(podcast, fakes, spawn):
     fakes.wait(lambda: any("up to 20 MB" in t for t in fakes.texts()), 20, "size explanation")
 
 
+def test_gameplay_album_and_voice_message_become_a_story(game_files, voiceover, fakes, spawn):
+    """The whole path with nothing replaced except Claude and Telegram's servers: Whisper and the aligner run for real."""
+    from database.models import Job
+
+    spawn("telegram", STORY_AUTO_START="true")
+    spawn("worker")
+    for f in game_files:
+        fakes.push_message(media_group_id="7", video={"file_id": str(f), "file_unique_id": f.name, "file_size": f.stat().st_size, "width": 1280, "height": 720, "duration": 20,
+                                                      "file_name": f.name})
+    fakes.wait(lambda: any("run1.mp4" in t and "run2.mp4" in t and "narration" in t for t in fakes.texts()), 40, "one receipt for the album")
+    fakes.push_message(voice={"file_id": str(voiceover[0]), "file_unique_id": "v", "file_size": voiceover[0].stat().st_size, "duration": 20, "mime_type": "audio/ogg"})
+    fakes.wait(lambda: any("Started your gaming story with 2 gameplay videos and your narration" in t for t in fakes.texts()), 40, "the automatic start")
+    _, form = fakes.wait(lambda: next(((m, f) for m, f in fakes.sent if m == "sendVideo"), None), 280, "the finished story")
+    assert form["chat_id"] == "42" and form["video"][4:8] == b"ftyp" and "The Dragon Run" in form["caption"]
+    with session_scope() as s:
+        c = s.query(Clip).join(Job).filter(Job.kind == "story").one()
+    assert c.quality["technical"]["issues"] == [], c.quality
+    said = " ".join(w["text"] for w in c.spec["story"]["words"]).lower()
+    assert "three hours into this run" in said and "castle went dark" in said
+
+
 def test_kill_minus_nine_mid_render_then_restart(video, fakes, spawn):
     j, _ = service.create_job(O, "telegram", "42", video.id, memory.build_plan(O, {"clip_count": 2, "min_seconds": 10, "max_seconds": 30}))
     w = spawn("worker")

@@ -52,6 +52,24 @@ class Video(Base):
     __table_args__ = (UniqueConstraint("owner", "sha256", name="uq_video_owner_sha"),)
 
 
+class Narration(Base):
+    """A voice track for story mode: a recording from the user (an original, never modified) or generated speech."""
+    __tablename__ = "narrations"
+    id: Mapped[str] = mapped_column(String(12), primary_key=True, default=new_id)
+    owner: Mapped[str] = mapped_column(String(80), index=True)
+    kind: Mapped[str] = mapped_column(String(12))  # recorded | generated
+    name: Mapped[str] = mapped_column(String(300))
+    path: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    duration: Mapped[float]
+    script: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(String(20))
+    voice: Mapped[str | None] = mapped_column(String(80))
+    tts_key: Mapped[str | None] = mapped_column(String(64), index=True)  # same text + voice = reuse instead of paying again
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    __table_args__ = (UniqueConstraint("owner", "sha256", name="uq_narration_owner_sha"),)
+
+
 class Analysis(Base):
     """Cached per-file results (transcript, scenes, ...), reused by every job on the same content."""
     __tablename__ = "analyses"
@@ -71,9 +89,9 @@ class Job(Base):
     chat_id: Mapped[str] = mapped_column(String(40))
     source_ref: Mapped[str] = mapped_column(Text)  # video id, https URL, or file name; resolved by the ingest stage
     video_id: Mapped[str | None] = mapped_column(ForeignKey("videos.id"))
-    kind: Mapped[str] = mapped_column(String(20), default="clips")  # clips | rerender
+    kind: Mapped[str] = mapped_column(String(20), default="clips")  # clips | rerender | story
     instructions: Mapped[str] = mapped_column(Text, default="")
-    plan: Mapped[dict[str, Any]]  # agent.schemas.EditPlan
+    plan: Mapped[dict[str, Any]]  # tools.specs.EditPlan, or {"story": tools.story_specs.StoryPlan}
     state: Mapped[dict[str, Any]] = mapped_column(default=dict)  # checkpoints
     status: Mapped[str] = mapped_column(String(12), default=JobStatus.queued, index=True)
     stage: Mapped[str] = mapped_column(String(200), default="queued")

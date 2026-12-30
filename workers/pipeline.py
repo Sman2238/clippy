@@ -48,9 +48,11 @@ def claim(job_id: str) -> tuple[Job, str] | None:
 
 
 class Runner:
+    stages = STAGES
+
     def __init__(self, job: Job, token: str):
         self.job, self.token = job, token
-        self.plan = EditPlan.model_validate({k: v for k, v in job.plan.items() if k != "rerender"})
+        self.plan = self.load_plan()
         self.state: dict[str, Any] = dict(job.state or {})
         self.dir = get_settings().processing / job.id
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -60,6 +62,9 @@ class Runner:
         self._done = threading.Event()
         self._last = (0.0, "")
         self.video: Video | None = None
+
+    def load_plan(self):
+        return EditPlan.model_validate({k: v for k, v in self.job.plan.items() if k != "rerender"})
 
     # ------------------------------------------------ bookkeeping
 
@@ -96,7 +101,7 @@ class Runner:
             raise LostOwnership(self.job.id) if self.lost else Cancelled("cancelled")
 
     def progress(self, stage: str, label: str):
-        lo, hi = STAGES[stage]
+        lo, hi = self.stages[stage]
 
         def report(frac: float) -> None:
             now = time.monotonic()
@@ -106,9 +111,9 @@ class Runner:
         report(0)
         return report
 
-    def cached(self, kind: str, compute) -> dict:
+    def cached(self, kind: str, compute, sha: str | None = None) -> dict:
         """Results that depend only on file content are shared between jobs."""
-        sha = self.video.sha256
+        sha = sha or self.video.sha256
         with session_scope() as s:
             hit = s.scalar(select(Analysis.data).where(Analysis.sha256 == sha, Analysis.kind == kind))
         if hit is not None:
@@ -128,21 +133,25 @@ class Runner:
             if self.video.deleted or not Path(self.video.path).exists():
                 raise MediaError("The original video file is no longer on the server.")
             return
-        ref = self.job.source_ref
+        self.video = self.fetch(self.job.source_ref)
+        self._update(video_id=self.video.id)
+
+    def fetch(self, ref: str, key: str = "downloaded") -> Video:
+        """A link or server path -> a registered video. `key` names the checkpoint of its download."""
         if ref.startswith("https://"):
             report = self.progress("ingest", "downloading the video")
-            path = Path(self.state["downloaded"]) if self.state.get("downloaded") and Path(self.state["downloaded"]).exists() else None
+            path = Path(self.state[key]) if self.state.get(key) and Path(self.state[key]).exists() else None
             if path is None:
                 path = download.download(ref, report, self.cancelled)
-                self.checkpoint(downloaded=str(path))
+                self.checkpoint(**{key: str(path)})
             source = "url"
         else:
             self.progress("ingest", "reading the file")
             path, source = resolve_media(ref), "server"
-        self.video = register_video(self.job.owner, path, source)
-        if source == "url" and Path(self.video.path) != path:
+        video = register_video(self.job.owner, path, source)
+        if source == "url" and Path(video.path) != path:
             path.unlink(missing_ok=True)  # we just fetched a second copy of a file we already keep
-        self._update(video_id=self.video.id)
+        return video
 
     def audio(self):
         wav = self.dir / "audio.wav"
@@ -359,14 +368,17 @@ class Runner:
         issues = clip.quality["technical"]["issues"]
         return f"Clip {old.id} is re-rendered as {clip.id}." + (f" Note: {'; '.join(i['detail'] for i in issues)}." if issues else "")
 
+    def work(self) -> str:
+        self.ingest()
+        self.guard()
+        return self.run_rerender() if self.job.kind == "rerender" else self.run_clips()
+
     def execute(self) -> None:
         threading.Thread(target=self.heartbeat, daemon=True).start()
         try:
             check_disk()
             self.progress("ingest", "preparing")
-            self.ingest()
-            self.guard()
-            text = self.run_rerender() if self.job.kind == "rerender" else self.run_clips()
+            text = self.work()
             self._update(status=JobStatus.completed, stage="done", progress=100, finished_at=datetime.now(UTC), error=None)
             notify(self.job.platform, self.job.chat_id, f"{text}{spent_line(self.job.id)}", dedupe_key=f"done:{self.job.id}")
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -388,7 +400,11 @@ def run(job_id: str) -> None:
     if not claimed:
         log.info("job %s is not waiting; ignoring duplicate delivery", job_id)
         return
-    r = Runner(*claimed)
+    if claimed[0].kind == "story":
+        from workers.story import StoryRunner as runner
+    else:
+        runner = Runner
+    r = runner(*claimed)
     log.info("job %s started (attempt %d)", job_id, r.job.attempts)
     try:
         r.execute()

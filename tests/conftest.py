@@ -21,7 +21,8 @@ os.environ.update({
     "ANTHROPIC_BASE_URL": FAKES.url + "/claude", "TELEGRAM_BOT_TOKEN": "123456:TESTTOKEN", "TELEGRAM_API_BASE": FAKES.url,
     "TELEGRAM_ALLOWED_USERS": "42", "DISCORD_ALLOWED_USERS": "77", "DISCORD_ALLOWED_GUILDS": "9", "QC_RETRANSCRIBE": "false",
     "MIN_FREE_DISK_GB": "0.5", "LINK_SIGNING_KEY": "k" * 32, "PUBLIC_BASE_URL": "https://clips.example.com", "JOB_STALE_SECONDS": "12",
-    "WORKER_CONCURRENCY": "1", "TELEGRAM_MAX_DOWNLOAD_MB": "20", "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+    "WORKER_CONCURRENCY": "1", "TELEGRAM_MAX_DOWNLOAD_MB": "20", "ELEVENLABS_BASE_URL": FAKES.url, "OPENAI_BASE_URL": FAKES.url,
+    "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
 })
 
 
@@ -94,3 +95,51 @@ def video(podcast):
                        data={"language": "en", "words": [w.model_dump(exclude={"speaker"}) for w in words]}))
         s.add(Analysis(sha256=v.sha256, kind="speakers:v1", data={"v": [list(t) for t in turns]}))
     return v
+
+
+@pytest.fixture(scope="session")
+def game_files():
+    """Two short gameplay recordings: 8 scenes, a frozen pause menu and a black stretch."""
+    from tests.game_fixture import build
+
+    d = TMP / "fx"
+    d.mkdir(exist_ok=True)
+    build(d / "run1.mp4", [0, 1, 2, 3], menu=True, black=True)
+    build(d / "run2.mp4", [4, 5, 6, 7], fps=60)
+    return d / "run1.mp4", d / "run2.mp4"
+
+
+@pytest.fixture(scope="session")
+def voiceover():
+    """(path, words) of a spoken story with exactly known word times."""
+    from tests.game_fixture import narrate
+
+    (TMP / "fx").mkdir(exist_ok=True)
+    return TMP / "fx" / "story.wav", narrate(TMP / "fx" / "story.wav")
+
+
+@pytest.fixture
+def gameplay(game_files):
+    import shutil
+
+    from agent import service
+    from config.settings import get_settings
+
+    out = []
+    for f in game_files:
+        path = get_settings().uploads / f.name
+        if not path.exists():
+            shutil.copy(f, path)
+        out.append(service.register_video("telegram:42", path, "telegram"))
+    return out
+
+
+@pytest.fixture
+def story_voice(voiceover, monkeypatch):
+    """A registered narration; its words come from the fixture instead of Whisper (tests/test_story_speech.py covers the real thing)."""
+    from agent import story_service
+    from tools import narration
+
+    path, words = voiceover
+    monkeypatch.setattr(narration, "time_words", lambda x, script, *a, **k: ([w.model_copy() for w in words], "en"))
+    return story_service.register_narration("telegram:42", path, "story.wav")

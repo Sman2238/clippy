@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from agent import memory, service
 from config.settings import get_settings
@@ -185,6 +185,8 @@ class EditClipArgs(StyleArgs):
 @tool("edit_clip", "Re-render one existing clip with a changed look or trimmed/extended start and end. The previous version is kept.", EditClipArgs)
 def _edit_clip(ctx: Context, a: EditClipArgs):
     clip = service.get_clip(ctx.owner, a.clip_id)
+    if "story" in clip.spec:
+        raise service.UserError("That is a story video: change it with edit_story.")
     changes = a.model_dump(exclude={"clip_id", "start_shift", "end_shift"}, exclude_none=True)
     clean = {k: (None if v == "none" and k in ("watermark", "logo", "music") else v) for k, v in changes.items()}
     style = RenderStyle.model_validate(clip.spec["style"] | clean)
@@ -242,9 +244,9 @@ def _send_clip(ctx: Context, a: SendClipArgs):
     return "On its way."
 
 
-@tool("list_assets", "Music and logo files available on the server.")
+@tool("list_assets", "Music, logos, caption fonts and narrator voices available on the server.")
 def _assets(ctx: Context, _: Args):
-    return {"music": list_assets("music"), "logos": list_assets("logos")}
+    return {"music": list_assets("music"), "logos": list_assets("logos")} | story_tools.assets()
 
 
 @tool("read_memory", "Everything remembered about this user: preferences, rules, notes, project facts.")
@@ -316,10 +318,13 @@ def _delete_video(ctx: Context, a: DeleteVideoArgs):
     if get_settings().uploads.resolve() not in path.parents:
         raise service.UserError("That file is outside my uploads folder, so I won't delete it.")
     with session_scope() as s:
-        if s.scalar(select(func.count()).select_from(Job).where(Job.video_id == v.id, Job.status.in_(ACTIVE))):
+        if s.scalar(select(func.count()).select_from(Job).where(or_(Job.video_id == v.id, Job.plan["story"]["videos"].contains([v.id])), Job.status.in_(ACTIVE))):
             raise service.UserError("A job is still using that video.")
         if s.scalar(select(func.count()).select_from(Video).where(Video.path == v.path, Video.id != v.id, ~Video.deleted)):
             raise service.UserError("Another user's library refers to the same file.")
         s.execute(update(Video).where(Video.id == v.id).values(deleted=True))
     path.unlink(missing_ok=True)
     return f"Deleted {v.name}. Finished clips are untouched."
+
+
+from tools import story_tools  # noqa: E402  registers the story tools; needs everything above

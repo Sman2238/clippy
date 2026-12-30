@@ -20,6 +20,8 @@ class FakeServers:
             asyncio.set_event_loop(loop)
             app = web.Application(client_max_size=2**28)
             app.router.add_post("/claude/v1/messages", self.claude)
+            app.router.add_post("/v1/text-to-speech/{voice}", self.speech)
+            app.router.add_post("/v1/audio/speech", self.speech)
             app.router.add_post("/bot{token}/{method}", self.telegram)
             runner = web.AppRunner(app)
             loop.run_until_complete(runner.setup())
@@ -37,6 +39,9 @@ class FakeServers:
         self.chat_script: list[list[dict]] = []  # content blocks per turn
         self.reviews: list[dict] = []
         self.picks: list[dict] | None = None
+        self.story_reviews: list[dict] = []
+        self.voice_requests: list[tuple[str, dict, dict]] = []
+        self.voice_status = 200
         self.raw: list[dict] = []  # complete override responses
         self.updates: list[dict] = []
         self.sent: list[tuple[str, dict]] = []
@@ -86,6 +91,30 @@ class FakeServers:
         good = dict(hook=8, context=8, ending=8, framing=8, visual=8, problem="", new_first_sentence=None, new_last_sentence=None,
                     new_framing=None, new_caption_position=None)
         return good | (self.reviews.pop(0) if self.reviews else {})
+
+    # ---------------------------------------------------------------- story mode
+
+    def _scenenotes(self, body) -> dict:
+        n = int(re.search(r"There are (\d+) pictures", self._text(body))[1])
+        return {"scenes": [{"number": i, "what": f"scene {(i - 1) // 5 + 1}", "kind": "gameplay", "interest": 5 + i % 3} for i in range(1, n + 1)]}
+
+    def _storymatch(self, body) -> dict:
+        text = self._text(body)
+        pics = [int(x) for x in re.findall(r"^(\d+) \| video", text, re.M)]
+        lines = [int(x) for x in re.findall(r"^(\d+) \[", text, re.M)]
+        return {"title": "The Dragon Run", "lines": [{"line": n, "pictures": [pics[(n * 7 + k * 5) % len(pics)] for k in range(4)]} for n in lines]}
+
+    def _storyreview(self, body) -> dict:
+        return dict(footage_fit=8, readability=9, replace=[], problem="") | (self.story_reviews.pop(0) if self.story_reviews else {})
+
+    async def speech(self, req: web.Request) -> web.Response:
+        """Both hosted voice APIs: answers with a real MP3."""
+        from tests.game_fixture import speech_mp3
+
+        self.voice_requests.append((req.path_qs, dict(req.headers), await req.json()))
+        if self.voice_status != 200:
+            return web.json_response({"error": "no"}, status=self.voice_status)
+        return web.Response(body=await asyncio.to_thread(speech_mp3, self.voice_requests[-1][2].get("text") or self.voice_requests[-1][2]["input"]), content_type="audio/mpeg")
 
     # ---------------------------------------------------------------- Telegram
 

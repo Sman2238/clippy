@@ -89,13 +89,13 @@ def validate_video(path: Path) -> MediaInfo:
     return info
 
 
-def new_upload_path(name: str) -> Path:
+def new_upload_path(name: str, allowed: set[str] = VIDEO_EXT, default: str = ".mp4") -> Path:
     """A path in uploads/ that does not exist yet: originals are never overwritten."""
     up = get_settings().uploads
     up.mkdir(parents=True, exist_ok=True)
     base = Path(safe_name(name))
-    if base.suffix.lower() not in VIDEO_EXT:
-        base = base.with_name(base.name + ".mp4")
+    if base.suffix.lower() not in allowed:
+        base = base.with_name(base.name + default)
     out, n = up / base, 1
     while out.exists():
         out, n = up / f"{base.stem}-{n}{base.suffix}", n + 1

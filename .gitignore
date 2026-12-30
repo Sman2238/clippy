@@ -8,6 +8,7 @@ storage/uploads/*
 storage/processing/*
 storage/completed/*
 storage/failed/*
+storage/voices/*
 storage/backups/
 models/*
 assets/music/*

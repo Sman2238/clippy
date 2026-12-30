@@ -1,0 +1,220 @@
+"""Text to speech behind one function. Providers: local (Kokoro, free, offline), elevenlabs, openai."""
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
+
+import httpx
+import numpy as np
+
+from config.resources import detect
+from config.settings import get_settings
+from tools.ffmpeg import Cancelled, MediaError, run
+from tools.narration import read_wav, write_wav
+
+log = logging.getLogger(__name__)
+SR = 48000
+LOCAL_DIR = "kokoro-int8-en-v0_19"
+LEXICON = "lexicon-en-us.txt"
+LOCAL_VOICES = {"bella": 1, "nicole": 2, "sarah": 3, "sky": 4, "adam": 5, "michael": 6, "emma": 7, "isabella": 8, "george": 9, "lewis": 10}
+OPENAI_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse")
+CHUNK = 3000  # characters per hosted request
+Progress = Callable[[float], None] | None
+Check = Callable[[], bool] | None
+
+
+class VoiceError(MediaError):
+    """Shown to the user as is; retrying without a change gives the same answer."""
+
+
+def split_text(text: str, limit: int) -> list[str]:
+    """Whole sentences, packed up to `limit` characters."""
+    out: list[str] = []
+    for s in re.split(r"(?<=[.!?…])\s+|\n+", text.strip()):
+        s = s.strip()
+        while len(s) > limit:
+            cut = max(s.rfind(" ", 0, limit), 1)
+            out.append(s[:cut])
+            s = s[cut:].strip()
+        if not s:
+            continue
+        if out and len(out[-1]) + len(s) + 1 <= limit:
+            out[-1] += " " + s
+        else:
+            out.append(s)
+    return out
+
+
+def resolve(provider: str | None, voice: str | None) -> tuple[str, str]:
+    """-> (provider, voice), or a VoiceError that says what is missing."""
+    s = get_settings()
+    provider = provider or s.tts_provider
+    voice = voice or (s.tts_voice if provider == s.tts_provider else None)
+    if provider == "local":
+        voice = (voice or "adam").lower()
+        if voice not in LOCAL_VOICES:
+            raise VoiceError(f"There is no local voice {voice!r}. Available: {', '.join(LOCAL_VOICES)}.")
+        if not (s.models_dir / LOCAL_DIR / "model.int8.onnx").exists() or not (s.models_dir / LEXICON).exists():
+            raise VoiceError("The local voice model is not installed. Run deploy/fetch_models.py on the server.")
+    elif provider == "elevenlabs":
+        if not s.elevenlabs_api_key:
+            raise VoiceError("ElevenLabs needs ELEVENLABS_API_KEY in the server's .env file.")
+        if not voice:
+            raise VoiceError("ElevenLabs needs a voice id: set story.voice or TTS_VOICE.")
+        if not re.fullmatch(r"[A-Za-z0-9]{8,40}", voice):  # it becomes part of the URL
+            raise VoiceError(f"{voice!r} is not an ElevenLabs voice id.")
+    elif provider == "openai":
+        if not s.openai_api_key:
+            raise VoiceError("OpenAI speech needs OPENAI_API_KEY in the server's .env file.")
+        voice = voice or "onyx"
+    else:
+        raise VoiceError(f"Unknown voice provider {provider!r}.")
+    return provider, voice
+
+
+def cache_key(text: str, provider: str, voice: str, speed: float) -> str:
+    """The same words in the same voice are never generated (or paid for) twice."""
+    s = get_settings()
+    model = {"local": LOCAL_DIR, "elevenlabs": s.elevenlabs_model, "openai": s.openai_tts_model}[provider]
+    return hashlib.sha256("\0".join((text, provider, model, voice, f"{speed:g}")).encode()).hexdigest()
+
+
+def synthesize(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress = None, cancelled: Check = None) -> None:
+    """Write a 48 kHz mono WAV."""
+    if not re.search(r"\w", text):
+        raise VoiceError("The script has no words to speak.")
+    part = out.with_suffix(".part.wav")
+    if provider == "local":
+        _local(text, part, voice, speed, progress, cancelled)
+    else:
+        _hosted(text, part, provider, voice, speed, progress, cancelled)
+    part.rename(out)
+
+
+# ---------------------------------------------------------------- hosted
+
+def _request(provider: str, text: str, voice: str) -> bytes:
+    s = get_settings()
+    if provider == "elevenlabs":
+        url = f"{s.elevenlabs_base_url}/v1/text-to-speech/{voice}"
+        kw = dict(params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": s.elevenlabs_api_key.get_secret_value()},
+                  json={"text": text, "model_id": s.elevenlabs_model})
+    else:
+        url = f"{s.openai_base_url}/v1/audio/speech"
+        kw = dict(headers={"Authorization": f"Bearer {s.openai_api_key.get_secret_value()}"},
+                  json={"model": s.openai_tts_model, "voice": voice, "input": text, "response_format": "mp3"})
+    try:
+        r = httpx.post(url, timeout=180, **kw)
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"{provider} could not be reached: {type(e).__name__}") from e  # temporary: the job retries
+    if r.status_code in (429, 500, 502, 503, 504):
+        raise RuntimeError(f"{provider} answered {r.status_code}")
+    if r.status_code != 200:
+        why = {401: "the API key was rejected", 402: "the account has no credit left", 403: "the key may not use this voice or model",
+               404: "the voice does not exist"}.get(r.status_code, r.text[:200])
+        raise VoiceError(f"{provider} refused the narration: {why}.")
+    return r.content
+
+
+def _hosted(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress, cancelled: Check) -> None:
+    parts = split_text(text, CHUNK)
+    with tempfile.TemporaryDirectory(dir=out.parent) as d:
+        audio = []
+        for i, p in enumerate(parts):
+            if cancelled and cancelled():
+                raise Cancelled("cancelled")
+            raw, wav = Path(d) / "p.mp3", Path(d) / "p.wav"
+            raw.write_bytes(_request(provider, p, voice))
+            run(["-v", "error", "-i", str(raw), "-af", f"atempo={speed:g}", "-ac", "1", "-ar", str(SR), "-c:a", "pcm_s16le", str(wav)])
+            audio.append(read_wav(wav)[0])
+            if progress:
+                progress((i + 1) / len(parts))
+    write_wav(out, np.concatenate(audio), SR)
+
+
+# ---------------------------------------------------------------- local
+
+@lru_cache(maxsize=1)
+def _known_words() -> frozenset[str]:
+    with (get_settings().models_dir / LEXICON).open(encoding="utf-8") as f:
+        return frozenset(line.split(" || ", 1)[0].lower() for line in f if " || " in line)
+
+
+@lru_cache(maxsize=1)
+def _symbols() -> frozenset[str]:
+    lines = (get_settings().models_dir / LOCAL_DIR / "tokens.txt").read_text(encoding="utf-8").splitlines()
+    return frozenset(x.rsplit(" ", 1)[0] for x in lines if x.strip())
+
+
+def _pronounce(token: str) -> str | None:
+    """Phonemes for names, slang and numbers the dictionary lacks."""
+    if not shutil.which("espeak-ng"):
+        return None
+    r = subprocess.run(["espeak-ng", "-q", "--ipa", "-v", "en-us", "--stdin"], input=token + "\n", capture_output=True, text=True, timeout=20)
+    phones = [c for c in " ".join(r.stdout.split()) if c != " " and c in _symbols()]
+    return " ".join(phones) or None
+
+
+def _placeholder(n: int) -> str:
+    return "qzx" + "".join(chr(97 + int(d)) for d in f"{n:04d}") + "xzq"
+
+
+def prepare_local(text: str) -> tuple[str, dict[str, str]]:
+    """The engine silently skips unknown words, so each one is replaced by a made-up key with its own dictionary entry."""
+    text = text.replace("’", "'").replace("‘", "'")
+    text = re.sub(r"\$(\d[\d,.]*\d|\d)(\s*(?:thousand|million|billion|k|m)\b)?", lambda m: f"{m[1]}{m[2] or ''} dollars", text, flags=re.I)
+    known, extra, keys = _known_words(), {}, {}
+
+    def one(m: re.Match) -> str:
+        w = m[0]
+        if w.lower() in known or all(p.lower() in known for p in w.split("-")):
+            return w
+        if w not in keys:
+            phones = _pronounce(w)
+            if phones is None:
+                log.warning("no pronunciation for %r", w)
+                return " ".join(re.sub(r"[^A-Za-z]", "", w)) or " "  # spell it rather than drop it
+            keys[w] = _placeholder(len(keys))
+            extra[keys[w]] = phones
+        return keys[w]
+
+    return re.sub(r"[^\W_](?:[\w'%&+:.,\-]*[\w%+])?", one, text), extra
+
+
+def _local(text: str, out: Path, voice: str, speed: float, progress: Progress, cancelled: Check) -> None:
+    import sherpa_onnx as so
+
+    m = get_settings().models_dir
+    ready, extra = prepare_local(text)
+    with tempfile.TemporaryDirectory(dir=out.parent) as d:
+        files = [str(m / LEXICON)]
+        if extra:
+            own = Path(d) / "extra.txt"
+            own.write_text("".join(f"{k} || {v}\n" for k, v in extra.items()), encoding="utf-8")
+            files.append(str(own))
+        k = m / LOCAL_DIR
+        cfg = so.OfflineTtsConfig(max_num_sentences=1, model=so.OfflineTtsModelConfig(num_threads=detect().threads_per_job, kokoro=so.OfflineTtsKokoroModelConfig(
+            model=str(k / "model.int8.onnx"), voices=str(k / "voices.bin"), tokens=str(k / "tokens.txt"), lexicon=",".join(files))))
+        tts = so.OfflineTts(cfg)
+        audio, parts = [], split_text(ready, 220)
+        for i, p in enumerate(parts):
+            if cancelled and cancelled():
+                raise Cancelled("cancelled")
+            a = tts.generate(p, sid=LOCAL_VOICES[voice], speed=speed)
+            if len(a.samples):
+                audio += [np.asarray(a.samples, np.float32), np.zeros(int(a.sample_rate * 0.12), np.float32)]
+                rate = a.sample_rate
+            if progress:
+                progress((i + 1) / len(parts))
+        if not audio:
+            raise VoiceError("The local voice could not read this script. It only speaks English.")
+        raw = Path(d) / "raw.wav"
+        write_wav(raw, np.concatenate(audio), rate)
+        run(["-v", "error", "-i", str(raw), "-ar", str(SR), "-c:a", "pcm_s16le", str(out)])

@@ -29,6 +29,7 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1  
 need=()
 command -v ffmpeg >/dev/null || need+=(ffmpeg)
 command -v curl >/dev/null || need+=(curl)
+command -v espeak-ng >/dev/null || need+=(espeak-ng)   # pronounces names and slang the narrator voice does not know
 python3 -c 'import ensurepip' 2>/dev/null || need+=(python3-venv)
 FRESH_REDIS=0
 command -v redis-server >/dev/null || { need+=(redis-server); FRESH_REDIS=1; }
@@ -54,7 +55,7 @@ mkdir -p $APP $DATA
 if [ "$SRC" != "$(readlink -f $APP)" ]; then
   tar -C "$SRC" --exclude=./.git --exclude=./.venv --exclude=./.env --exclude=./storage --exclude=./logs --exclude='__pycache__' -cf - . | tar -C $APP --no-same-owner -xf -
 fi
-mkdir -p $APP/storage/{uploads,processing,completed,failed,backups} $APP/logs $APP/models $APP/assets/{music,logos}
+mkdir -p $APP/storage/{uploads,processing,completed,failed,voices,backups} $APP/logs $APP/models $APP/assets/{music,logos}
 [ -x $APP/.venv/bin/python ] || python3 -m venv $APP/.venv
 $APP/.venv/bin/pip install -q --upgrade pip
 $APP/.venv/bin/pip install -q -r $APP/requirements.txt

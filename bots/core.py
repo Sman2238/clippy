@@ -9,18 +9,21 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import selectinload
 
-from agent import brain, memory, service
+from agent import brain, memory, service, story_service
 from agent.llm import LLMError
 from config.settings import get_settings
 from database.models import ACTIVE, Clip, Job, Notification
 from database.session import session_scope
 from tools import registry
 from tools.ffmpeg import MediaError
-from tools.files import AccessDenied, list_media
+from tools.story_specs import StoryStyle
+from tools.files import VIDEO_EXT, AccessDenied, list_media
+from tools.narration import AUDIO_EXT
 
 log = logging.getLogger(__name__)
 MAX_DELIVERY_ATTEMPTS = 8
@@ -32,6 +35,7 @@ COMMANDS = {
     "upload": "How to get videos to me",
     "jobs": "Recent jobs",
     "clips": "Finished clips",
+    "story": "Make a gaming story video",
     "settings": "Show or change defaults",
     "memory": "Show, add or delete what I remember",
     "cancel": "Stop a job",
@@ -43,7 +47,10 @@ HELP = """Send me a video, or tell me where it is, and say what you want. For ex
 
 “Analyze this podcast, find the 15 best moments, 30–60 seconds, vertical, animated captions and speaker tracking.”
 
+For a gaming story: send gameplay videos, then a voice message, audio file or written script. I match the gameplay to the story, add word-by-word captions and send the video back.
+
 Other things you can say:
+• “Make the story captions bigger” or “use faster cuts”
 • “Make the captions purple boxes on clip ab12cd34ef56”
 • “Start that clip 3 seconds earlier”
 • “From now on always use karaoke captions and my logo”
@@ -74,8 +81,13 @@ class Transport(ABC):
 
 # ---------------------------------------------------------------- commands and conversation
 
-def job_line(j: Job) -> str:
+def job_name(j: Job) -> str:
     name = j.video.name if j.video else j.source_ref.rsplit("/", 1)[-1]
+    return f"Gaming story from {name}" if j.kind == "story" else name
+
+
+def job_line(j: Job) -> str:
+    name = job_name(j)
     done = sum(c.status == "done" for c in j.clips)
     extra = {"running": f"{j.progress:.0f}% – {j.stage}", "completed": f"{done} clips", "failed": j.error or ""}.get(j.status, "")
     return f"{j.id} · {name[:40]} · {j.status}{' · ' + extra[:120] if extra else ''}"
@@ -89,7 +101,9 @@ def upload_help() -> str:
 2. Send a direct https:// link to a video file you have the rights to use.
 3. For big files, copy it to {s.uploads} on the server, then tell me the file name.
 
-Then say what you want, or put the instructions in the caption."""
+Then say what you want, or put the instructions in the caption.
+
+For a gaming story also send the narration: a voice message, an audio file, or the script as text or a .txt file."""
     files = list_media(8)
     if files:
         text += "\n\nOn the server now:\n" + "\n".join(f"• {f['path']} ({f['mb']:g} MB)" for f in files)
@@ -101,10 +115,45 @@ def settings_text(owner: str) -> str:
     rows = [("clip_count", p.clip_count), ("min_seconds", p.min_seconds), ("max_seconds", p.max_seconds), *p.style.model_dump().items(),
             ("output_folder", memory.preferences(owner).get("output_folder"))]
     return ("Defaults for new jobs:\n" + "\n".join(f"{k} = {f'{v:g}' if isinstance(v, float) else v}" for k, v in rows)
-            + "\n\nChange one with /settings <name> <value>, e.g. /settings captions karaoke\nReset one with /settings <name> reset")
+            + "\n\nChange one with /settings <name> <value>, e.g. /settings captions karaoke\nReset one with /settings <name> reset"
+            + "\nGaming stories have their own: /settings story")
 
 
-def command(owner: str, name: str, args: str) -> str:
+def story_settings_text(owner: str) -> str:
+    st = story_service.style_for(owner, {}).model_dump()
+    return ("Defaults for new gaming stories:\n" + "\n".join(f"story.{k} = {f'{v:g}' if isinstance(v, float) else v}" for k, v in st.items())
+            + "\n\nChange one with /settings story.<name> <value>, e.g. /settings story.caption_size 130\nReset one with /settings story.<name> reset")
+
+
+def story_command(owner: str, platform: str, chat_id: str, args: str) -> str:
+    """/story starts with what was sent; /story <script> has it read out; /story set <name> <value> changes the last one."""
+    words = args.split()
+    if words[:1] == ["list"]:
+        done = story_service.list_stories(owner)
+        return "\n".join(f"{c.id} · {c.title} · {c.end:.0f}s · {c.created_at:%Y-%m-%d}" for c in done) if done else "No stories yet."
+    if words[:1] == ["again"]:
+        job, _ = story_service.edit_story(owner, platform, chat_id, words[1] if len(words) > 1 else "latest")
+        return f"Rendering that story again exactly as it was. Job {job.id}"
+    if words[:1] == ["set"]:
+        if len(words) < 3 or words[1].removeprefix("story.") not in StoryStyle.model_fields:
+            return f"Use /story set <name> <value>. Names: {', '.join(StoryStyle.model_fields)}"
+        job, _ = story_service.edit_story(owner, platform, chat_id, changes={words[1].removeprefix("story."): " ".join(words[2:])})
+        return f"Making a new version of your last story with {words[1].removeprefix('story.')} = {' '.join(words[2:])}. Job {job.id}"
+    if words and len(words) < 5:
+        return ("/story – start with the gameplay and narration you sent\n/story <your whole script> – I read it out\n/story set <name> <value> – change the last story\n"
+                "/story again – render the last story once more\n/story list – finished stories")
+    return started(*story_service.create_story(owner, platform, chat_id, script=args or None))
+
+
+def started(job: Job, created: bool) -> str:
+    p = job.plan["story"]
+    n = len(p["videos"])
+    voice = "your narration" if p["narration"] else "your script, read out by a generated voice"
+    return (f"{'Started' if created else 'Already working on'} your gaming story with {n} gameplay video{'s' if n != 1 else ''} and {voice}. Job {job.id}\n"
+            f"/cancel {job.id} stops it.")
+
+
+def command(owner: str, name: str, args: str, platform: str = "", chat_id: str = "") -> str:
     """Slash commands work without Claude, so the bot stays controllable when the API is down or over budget."""
     words = args.split()
     if name == "start":
@@ -123,7 +172,11 @@ def command(owner: str, name: str, args: str) -> str:
         clips = service.list_clips(owner, words[0] if words else None)
         return "\n".join(f"{c.id} · {c.title[:60]} · {c.end - c.start:.0f}s{f' · {c.score:g}/10' if c.score is not None else ''}{'' if c.status == 'done' else ' · held back'}"
                          for c in clips) if clips else "No clips yet."
+    if name == "story":
+        return story_command(owner, platform, chat_id, args)
     if name == "settings":
+        if words == ["story"]:
+            return story_settings_text(owner)
         if len(words) >= 2:
             key, value = words[0], " ".join(words[1:])
             if value == "reset":
@@ -162,6 +215,19 @@ def command(owner: str, name: str, args: str) -> str:
     return f"I don't know /{name}. Try /help."
 
 
+def kind_of(name: str, path: Path | None = None) -> Literal["video", "audio", "script"]:
+    ext = Path(name).suffix.lower()
+    if ext == ".webm" and path is not None:  # can be either
+        from tools.ffmpeg import probe
+
+        try:
+            probe(path)
+        except MediaError:
+            return "audio"
+        return "video"
+    return "script" if ext == ".txt" else "audio" if ext in AUDIO_EXT - VIDEO_EXT else "video"
+
+
 class Engine:
     """Handles one platform's incoming messages, one at a time per user."""
 
@@ -177,8 +243,9 @@ class Engine:
     def _message(self, owner: str, chat_id: str, text: str) -> brain.Reply:
         try:
             if text.startswith("/"):
-                name, _, args = text[1:].partition(" ")
-                return brain.Reply(command(owner, name.split("@")[0].lower(), args.strip()))
+                name, *rest = text[1:].split(maxsplit=1) or ["help"]  # a script may start on the next line
+                args = rest[0] if rest else ""
+                return brain.Reply(command(owner, name.split("@")[0].lower(), args.strip(), self.platform, chat_id))
             return brain.handle(registry.Context(owner, self.platform, chat_id, text))
         except (service.UserError, LLMError, MediaError, AccessDenied, FileNotFoundError) as e:
             return brain.Reply(str(e))
@@ -196,6 +263,7 @@ class Engine:
             v = await asyncio.to_thread(service.register_video, owner, path, self.platform, name)
             if Path(v.path) != path:
                 path.unlink(missing_ok=True)  # the same video was already in the library
+                await asyncio.to_thread(story_service.touch_video, v.id)
         except MediaError as e:
             path.unlink(missing_ok=True)  # not a usable video, so not an original worth keeping
             return brain.Reply(str(e))
@@ -203,6 +271,66 @@ class Engine:
             return await self.message(user_id, chat_id, f"[I just sent the video {v.id} “{v.name}”] {instructions}")
         return brain.Reply(f"Got “{v.name}” ({v.duration / 60:.1f} min, {v.width}x{v.height}). What should I make from it? "
                            "For example: “5 vertical clips of 30–60 seconds with bold captions”.")
+
+    async def received_files(self, user_id: int | str, chat_id: int | str, files: list[tuple[Path, str]], instructions: str) -> brain.Reply:
+        """Everything that came with one message or album: gameplay, narration, a script file. Starts a story by itself when it has all it needs."""
+        if len(files) == 1 and kind_of(files[0][1], files[0][0]) == "video" and not self._story_waiting(user_id):
+            return await self.received_file(user_id, chat_id, *files[0], instructions)
+        owner = get_settings().owner_key(self.platform, user_id)
+        async with self._locks[owner]:
+            return await asyncio.to_thread(self._received, owner, str(chat_id), files, instructions)
+
+    def _story_waiting(self, user_id: int | str) -> bool:
+        return story_service.waiting_narration(get_settings().owner_key(self.platform, user_id)) is not None
+
+    def _received(self, owner: str, chat_id: str, files: list[tuple[Path, str]], instructions: str) -> brain.Reply:
+        got, problems, videos, voices, script = [], [], 0, [], ""
+        for path, name in files:
+            kind = kind_of(name, path)
+            try:
+                if kind == "video":
+                    v = service.register_video(owner, path, self.platform, name)
+                    kept = v.path
+                    story_service.touch_video(v.id)
+                    videos += 1
+                    got.append(f"video {v.id} “{v.name}” ({v.duration / 60:.1f} min)")
+                elif kind == "audio":
+                    n = story_service.register_narration(owner, path, name)
+                    kept = n.path
+                    voices.append(n)
+                    got.append(f"narration {n.id} “{n.name}” ({n.duration:.0f} s)")
+                else:
+                    script, kept = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff").strip()[:20000], ""
+                    got.append("a script file")
+                if Path(kept) != path:
+                    path.unlink(missing_ok=True)  # already in the library, or only a text we have read
+            except MediaError as e:
+                path.unlink(missing_ok=True)
+                problems.append(f"{name}: {e}")
+        note = "\n".join(problems)
+        if not got:
+            return brain.Reply(note or "I couldn't use that.")
+        if instructions.startswith("/"):
+            return self._message(owner, chat_id, instructions)
+        if instructions:
+            extra = f"\n<script>\n{script}\n</script>" if script else ""
+            r = self._message(owner, chat_id, f"[I just sent {', '.join(got)}] {instructions}{extra}")
+            return brain.Reply("\n\n".join(x for x in (note, r.text) if x), r.approvals)
+        text = f"Got {', '.join(got)}."
+        footage = story_service.waiting_footage(owner)
+        if (voices or script) and footage and get_settings().story_auto_start:
+            try:
+                text += "\n" + started(*story_service.create_story(owner, self.platform, chat_id, narration=voices[-1].id if voices else None, script=script or None))
+            except (service.UserError, MediaError, ValueError) as e:
+                text += f"\n{e}"
+        elif voices or script:
+            text += " Now send the gameplay footage"
+            text += ", then say /story." if voices else ", then send the script again or paste it after /story."
+        elif story_service.waiting_narration(owner):
+            text += f" I have {len(footage)} gameplay video{'s' if len(footage) != 1 else ''} and your narration. Say /story to start, or send more footage first."
+        else:
+            text += " What should I make from them? For a gaming story, send the narration or a script next."
+        return brain.Reply("\n".join(x for x in (note, text) if x))
 
     async def decide(self, user_id: int | str, approval_id: str, approve: bool) -> str:
         owner = get_settings().owner_key(self.platform, user_id)
@@ -213,7 +341,7 @@ class Engine:
 
 def status_text(j: Job) -> str:
     filled = round(j.progress / 10)
-    name = j.video.name if j.video else j.source_ref.rsplit("/", 1)[-1]
+    name = job_name(j)
     return f"{name[:60]}\n{'█' * filled}{'░' * (10 - filled)} {j.progress:.0f}%\n{j.stage}\nJob {j.id}"
 
 

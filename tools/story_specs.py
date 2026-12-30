@@ -1,0 +1,101 @@
+"""Typed data for Gaming Story Mode. Defaults were measured from the reference video (see GAMING_STORY_MODE.md)."""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from tools.specs import Word
+
+HEX = r"^#[0-9A-Fa-f]{6}$"
+SIZE = (1080, 1920)
+MIN_SHOT = 0.5   # seconds; shorter reads as a flash, not a cut
+VoiceProvider = Literal["local", "elevenlabs", "openai"]
+
+
+class StoryStyle(BaseModel):
+    """Everything adjustable about a story video. Field descriptions are shown to the model and in /settings story."""
+    model_config = ConfigDict(extra="forbid")
+    captions: bool = True
+    caption_font: str = Field("Nunito Black", max_length=60, description="Font family from list_assets")
+    caption_size: int = Field(104, ge=30, le=240, description="Caption size in pixels on a 1080-wide video. 'Bigger' is about +30%")
+    caption_y: float = Field(58, ge=8, le=92, description="Height of the caption centre in percent from the top: 20 top, 50 middle, 58 default, 75 bottom")
+    caption_words: int = Field(1, ge=1, le=5, description="Words shown at once; 1 = strictly word by word")
+    caption_case: Literal["lower", "upper", "as_written"] = Field("lower", description="lower keeps words written in ALL CAPS as emphasis")
+    caption_color: str = Field("#FFFFFF", pattern=HEX)
+    caption_highlight: str | None = Field(None, pattern=HEX, description="Colour of the spoken word when caption_words > 1")
+    caption_outline: float = Field(7, ge=0, le=24, description="Outline thickness in pixels")
+    caption_outline_color: str = Field("#000000", pattern=HEX)
+    caption_shadow: float = Field(4, ge=0, le=20)
+    caption_animation: Literal["pop", "bounce", "fade", "none"] = "pop"
+    shot_seconds: float = Field(0.95, ge=0.5, le=8, description="Average time between cuts. Faster cuts = smaller. 0.7 frantic, 0.95 default, 1.6 medium, 2.6 calm")
+    zoom: float = Field(5, ge=0, le=15, description="Slow push-in, percent per second. 0 = off")
+    fps: Literal[30, 60] = 30
+    max_pause: float = Field(0.45, ge=0.1, le=5, description="Longer silences in the narration are shortened to this many seconds")
+    game_volume: float = Field(0, ge=0, le=1, description="Loudness of the gameplay's own sound under the voice; 0 = off, 0.15 = faint")
+    music: str | None = Field(None, description="File name from list_assets")
+    music_volume: float = Field(0.12, ge=0, le=1)
+    voice_provider: VoiceProvider | None = Field(None, description="Who speaks a written script; unset = the server's default")
+    voice: str | None = Field(None, max_length=80, description="Voice name (local, openai) or voice id (elevenlabs)")
+    voice_speed: float = Field(1.1, ge=0.7, le=1.5)
+    watermark: str | None = Field(None, max_length=60)
+
+
+NULLABLE = {k for k, f in StoryStyle.model_fields.items() if f.default is None}
+
+
+class StoryPlan(BaseModel):
+    """What one story job was asked to do."""
+    model_config = ConfigDict(extra="forbid")
+    videos: list[str] = Field(min_length=1, max_length=40)  # video ids, or links/paths that the job registers first
+    narration: str | None = None  # narration id
+    script: str | None = Field(None, max_length=20000)
+    style: StoryStyle = StoryStyle()
+    seed: int = 1
+    base_clip: str | None = None     # the version this one changes
+    replace_shots: list[int] = []    # 1-based shot numbers of base_clip that need other footage
+    wishes: str = Field("", max_length=1000)
+
+
+class Moment(BaseModel):
+    """One sampled instant of gameplay and what is known about it."""
+    video: str
+    t: float
+    a: float  # the uncut stretch of footage it lies in
+    b: float
+    motion: float = 0      # 0..1, relative to the rest of this video
+    loud: float = 0        # 0..1, relative
+    light: float = 0.5     # mean brightness 0..1
+    look: list[float] = []  # coarse colour layout, for telling views apart
+    what: str = ""
+    kind: str = "gameplay"
+    interest: float = 5    # 0..10
+
+
+class Shot(BaseModel):
+    f0: int  # output frames [f0, f1)
+    f1: int
+    video: str
+    src: float           # start in the source, seconds
+    line: int = 0        # narration line it illustrates
+    punch: float = 1.0   # static crop-in
+    cx: float = 0.5      # horizontal centre of the crop, 0..1
+    reuse: int = 0       # how often this stretch had been shown before
+    what: str = ""
+
+
+class StorySpec(BaseModel):
+    """A finished project: together with the source files this reproduces the video exactly."""
+    version: int = 1
+    title: str
+    style: StoryStyle
+    videos: list[str]
+    narration: str
+    generated: bool = False  # the narration was made from the script, so a new voice can be applied
+    script: str | None = None
+    seed: int = 1
+    wishes: str = ""
+    words: list[Word]
+    frames: int
+    shots: list[Shot]
+    banned: list[tuple[str, float, float]] = []  # footage ruled out by quality control or the user

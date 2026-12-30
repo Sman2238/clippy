@@ -67,6 +67,18 @@ class Settings(BaseSettings):
     whisper_language: str | None = None
     diarization_enabled: bool = True
 
+    # --- narration for story mode when only a script is given. "local" is free and offline; the others bill your account.
+    tts_provider: Literal["local", "elevenlabs", "openai"] = "local"
+    tts_voice: str | None = None
+    elevenlabs_api_key: SecretStr | None = None
+    elevenlabs_model: str = "eleven_multilingual_v2"
+    elevenlabs_base_url: str = "https://api.elevenlabs.io"
+    openai_api_key: SecretStr | None = None
+    openai_tts_model: str = "gpt-4o-mini-tts"
+    openai_base_url: str = "https://api.openai.com"
+    max_narration_minutes: float = 10
+    story_auto_start: bool = True  # narration arriving while unused gameplay is waiting starts a story right away
+
     # --- limits
     worker_concurrency: int = 0  # 0 = derive from hardware
     max_active_jobs_per_user: int = 5
@@ -114,11 +126,16 @@ class Settings(BaseSettings):
         return self.storage_dir / "failed"
 
     @property
+    def voices(self) -> Path:
+        """Generated narration. Recorded narration is an original and lives in uploads."""
+        return self.storage_dir / "voices"
+
+    @property
     def media_roots(self) -> list[Path]:
         return [self.uploads, *(Path(p) for p in self.allowed_media_dirs)]
 
     def ensure_dirs(self) -> None:
-        for d in (self.uploads, self.processing, self.completed, self.failed, self.logs_dir, self.models_dir):
+        for d in (self.uploads, self.processing, self.completed, self.failed, self.voices, self.logs_dir, self.models_dir):
             d.mkdir(parents=True, exist_ok=True)
 
     def owner_key(self, platform: str, user_id: int | str) -> str:

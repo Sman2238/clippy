@@ -15,6 +15,7 @@ from config.logging_setup import setup_logging
 from config.settings import get_settings
 from database.models import Clip
 from tools.files import VIDEO_EXT, check_disk, new_upload_path
+from tools.narration import AUDIO_EXT
 
 log = logging.getLogger(__name__)
 QUIET = discord.AllowedMentions.none()  # transcript or model text must never ping anyone
@@ -101,25 +102,34 @@ class ClipBot(discord.Client):
         text = re.sub(rf"<@!?{self.user.id}>", "", m.content).strip()
         if text[:1] == "!" and text[1:].split(" ")[0] in COMMANDS:  # Discord reserves "/" for its own commands
             text = "/" + text[1:]
-        videos = [a for a in m.attachments if (a.content_type or "").startswith("video/") or Path(a.filename).suffix.lower() in VIDEO_EXT]
+        media = [a for a in m.attachments if (a.content_type or "").startswith(("video/", "audio/")) or Path(a.filename).suffix.lower() in VIDEO_EXT | AUDIO_EXT | {".txt"}]
         async with m.channel.typing():
-            if videos:
-                for a in videos:
-                    await self._reply(m, await self._file(m, a, text))
+            if media:
+                files = []
+                for a in media:
+                    got = await self._file(a)
+                    if isinstance(got, Reply):
+                        await self._reply(m, got)
+                    else:
+                        files.append(got)
+                if files:
+                    await self._reply(m, await self.engine.received_files(m.author.id, m.channel.id, files, text))
             elif text:
                 await self._reply(m, await self.engine.message(m.author.id, m.channel.id, text))
 
-    async def _file(self, m: discord.Message, a: discord.Attachment, text: str) -> Reply:
+    async def _file(self, a: discord.Attachment) -> tuple[Path, str] | Reply:
         path = None
+        ext = Path(a.filename).suffix.lower()
+        allowed, default = ({".txt"}, ".txt") if ext == ".txt" else (AUDIO_EXT, ".mp3") if ext in AUDIO_EXT - VIDEO_EXT else (VIDEO_EXT, ".mp4")
         try:
             await asyncio.to_thread(check_disk, a.size)
-            path = await asyncio.to_thread(new_upload_path, a.filename)
+            path = await asyncio.to_thread(new_upload_path, a.filename, allowed, default)
             await a.save(path)
         except (discord.HTTPException, OSError, RuntimeError) as e:
             if path:
                 path.unlink(missing_ok=True)
             return Reply(f"I couldn't receive that file: {e}")
-        return await self.engine.received_file(m.author.id, m.channel.id, path, a.filename, text)
+        return path, a.filename
 
     async def _reply(self, m: discord.Message, r: Reply) -> None:
         for part in split_text(r.text, 1900):

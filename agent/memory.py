@@ -12,11 +12,13 @@ from database.models import Memory
 from database.session import session_scope
 from tools.files import safe_name
 from tools.specs import EditPlan, RenderStyle
+from tools.story_specs import StoryStyle
 
 Kind = Literal["preference", "rule", "note", "project"]
 PLAN_KEYS = ("clip_count", "min_seconds", "max_seconds")
 STYLE_KEYS = tuple(RenderStyle.model_fields)
-PREFERENCE_KEYS = (*PLAN_KEYS, *STYLE_KEYS, "output_folder")
+STORY = "story."  # preferences of Gaming Story Mode, e.g. story.caption_size
+PREFERENCE_KEYS = (*PLAN_KEYS, *STYLE_KEYS, "output_folder", *(STORY + k for k in StoryStyle.model_fields))
 
 
 def explain(e: ValidationError) -> str:
@@ -32,6 +34,10 @@ def preferences(owner: str) -> dict[str, str]:
     return {m.key: m.value for m in everything(owner) if m.kind == "preference"}
 
 
+def story_preferences(owner: str) -> dict[str, str]:
+    return {k.removeprefix(STORY): v for k, v in preferences(owner).items() if k.startswith(STORY)}
+
+
 def rules_text(owner: str) -> str:
     return "\n".join(f"- {m.value}" for m in everything(owner) if m.kind == "rule")
 
@@ -45,6 +51,10 @@ def remember(owner: str, kind: Kind, key: str, value: str) -> None:
             raise ValueError(f"Unknown preference {key!r}. Available: {', '.join(PREFERENCE_KEYS)}")
         if key == "output_folder":
             value = safe_name(value, "clips")
+        elif key.startswith(STORY):
+            from agent.story_service import style_for
+
+            style_for(owner, {key.removeprefix(STORY): value})
         else:
             build_plan(owner, {key: value})  # reject values that would break later jobs
     with session_scope() as s:

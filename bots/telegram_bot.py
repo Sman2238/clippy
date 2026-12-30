@@ -17,7 +17,8 @@ from bots.core import COMMANDS, Courier, DeliveryError, Engine, Transport, sd_no
 from config.logging_setup import setup_logging
 from config.settings import get_settings
 from database.models import Clip
-from tools.files import check_disk, new_upload_path
+from tools.files import VIDEO_EXT, check_disk, new_upload_path
+from tools.narration import AUDIO_EXT
 
 log = logging.getLogger(__name__)
 
@@ -108,31 +109,60 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _reply(msg, reply)
 
 
-async def on_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    msg, s = update.message, get_settings()
-    media = msg.video or msg.document or msg.video_note or msg.animation
+ALBUM_WAIT = 1.5  # Telegram delivers an album as separate messages; this long without a new one means it is complete
+
+
+async def on_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.message
+    msgs = [msg]
+    if msg.media_group_id:
+        albums = ctx.bot_data.setdefault("albums", {})
+        if msg.media_group_id in albums:
+            albums[msg.media_group_id].append(msg)
+            return
+        msgs = albums[msg.media_group_id] = [msg]
+        seen = 0
+        while len(msgs) > seen:
+            seen = len(msgs)
+            await asyncio.sleep(ALBUM_WAIT)
+        del albums[msg.media_group_id]
+        msgs.sort(key=lambda m: m.message_id)
+    note = await msg.reply_text("Receiving the video…" if len(msgs) == 1 and not (msg.voice or msg.audio) else "Receiving…")
+    files = [f for m in msgs if (f := await _download(m))]
+    if files:
+        reply = await ctx.bot_data["engine"].received_files(update.effective_user.id, msg.chat_id, files, next((m.caption for m in msgs if m.caption), ""))
+        await _reply(msg, reply)
+    await note.delete()
+
+
+async def _download(msg: Message) -> tuple[Path, str] | None:
+    s = get_settings()
+    media = msg.video or msg.voice or msg.audio or msg.document or msg.video_note or msg.animation
     limit = s.telegram_max_download_mb
     if (media.file_size or 0) > limit * 1_000_000:
         await msg.reply_text(f"Telegram only lets me download files up to {limit} MB, and this one is {media.file_size / 1e6:.0f} MB.\n\n"
                              f"Send a direct https:// link instead, or copy the file to {s.uploads} on the server and tell me its name.")
-        return
-    note = await msg.reply_text("Receiving the video…")
-    name = getattr(media, "file_name", None) or f"telegram-{msg.date:%Y%m%d-%H%M%S}.mp4"
+        return None
+    sound = bool(msg.voice or msg.audio or (msg.document and (media.mime_type or "").startswith("audio/")))
+    text = bool(msg.document) and media.mime_type == "text/plain"
+    ext = ".ogg" if msg.voice else ".mp3" if sound else ".txt" if text else ".mp4"
+    name = getattr(media, "file_name", None) or f"{'narration' if sound else 'telegram'}-{msg.date:%Y%m%d-%H%M%S}{ext}"
+    allowed = AUDIO_EXT if sound else {".txt"} if text else VIDEO_EXT
+    if Path(name).suffix.lower() not in allowed:
+        name += ext
     path = None
     try:
         await asyncio.to_thread(check_disk, media.file_size or 0)
         f = await media.get_file(read_timeout=300)
-        path = await asyncio.to_thread(new_upload_path, name)
+        path = await asyncio.to_thread(new_upload_path, name, allowed, ext)
         await f.download_to_drive(path, read_timeout=600)
     except (TelegramError, OSError, RuntimeError) as e:
         log.exception("telegram download failed")
         if path:
             path.unlink(missing_ok=True)
-        await note.edit_text(f"I couldn't receive that file: {e}")
-        return
-    reply = await ctx.bot_data["engine"].received_file(update.effective_user.id, msg.chat_id, path, name, msg.caption or "")
-    await note.delete()
-    await _reply(msg, reply)
+        await msg.reply_text(f"I couldn't receive that file: {e}")
+        return None
+    return path, name
 
 
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -170,7 +200,8 @@ def build() -> Application:
     app.add_handler(TypeHandler(Update, authorize), group=-1)
     app.add_handler(CallbackQueryHandler(on_button, pattern=r"^(ok|no):[0-9a-f]{12}$"))
     m = filters.UpdateType.MESSAGE
-    app.add_handler(MessageHandler(m & (filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.VIDEO), on_video))
+    app.add_handler(MessageHandler(m & (filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.VIDEO | filters.VOICE | filters.AUDIO
+                                        | filters.Document.AUDIO | filters.Document.TXT), on_media))
     app.add_handler(MessageHandler(m & filters.TEXT, on_text))
     app.add_error_handler(on_error)
     return app
