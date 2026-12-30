@@ -23,7 +23,6 @@
 - [ ] First autonomous videos with real gameplay and a real Claude key; judge scripts and marks by eye
 - [ ] ElevenLabs: add key and voice when wanted, listen to the delivery settings
 - [ ] Generated clips: choose a fal.ai model and budget (paid, needs the user's decision), test for real
-- [ ] Schedule: the specification was cut off after "video length"; ask what else it should cover
 - [ ] Verify with real Telegram, Discord and Anthropic credentials
 - [ ] Replace estimates in COST_ESTIMATE.md with measured numbers
 - [ ] Test NVENC / Quick Sync / VAAPI on real hardware
