@@ -132,6 +132,8 @@ class StoryRunner(Studio, Runner):
             tell = self.progress("footage", f"studying footage {i + 1} of {len(self.videos)}" if len(self.videos) > 1 else "studying the footage")
             out += self.study(v, lambda f, i=i, tell=tell: tell((i + f) / len(self.videos)))
             self.guard()
+        for k, (video, a, b) in (self.tale.spots if self.tale else {}).items():  # say what each part of a generated clip was made to show
+            out = [m.model_copy(update={"what": self.tale.sentences[k].show[:200]}) if m.video == video and a <= m.t < b else m for m in out]
         if not out:
             raise MediaError("I found no usable picture in the footage.")
         return out
@@ -157,7 +159,9 @@ class StoryRunner(Studio, Runner):
             keep = {i: s for i, s in enumerate(base.shots) if i + 1 not in p.replace_shots}
             banned += [self.span(base.shots[i - 1]) for i in p.replace_shots]
         tale, seconds = self.tale, frames / st.fps
-        when = timeline.spans(tale.sentences, words, seconds) if tale else []
+        when = self.when = timeline.spans(tale.sentences, words, seconds) if tale else []
+        if tale and (not base or same_footage):  # after "choose other footage" the generated clips are ordinary material
+            self.spots = {k: v for k, v in tale.spots.items() if v[0] in self.videos}
         wanted: dict[int, list[int]] = self.made_for_lines(tale, when, self.made_for, moments) if tale else {}
         self.tied = set(wanted)
         if tale:
@@ -190,6 +194,8 @@ class StoryRunner(Studio, Runner):
         return spec
 
     def assign(self, moments: list[Moment], banned: list, keep: dict[int, Shot]) -> list[Shot]:
+        if self.spots:
+            keep = timeline.follow(self.cuts, self.plan.style.fps, self.when, self.spots, banned, [x.show for x in self.tale.sentences]) | keep
         return timeline.assign(self.cuts, self.plan.style.fps, self.lines, moments, self.wanted, {k: v.duration for k, v in self.videos.items()}, self.plan.seed, banned, keep, self.seen_before(), self.tied)
 
     def span(self, s: Shot) -> tuple[str, float, float]:
@@ -268,6 +274,8 @@ class StoryRunner(Studio, Runner):
         self.notes: dict[str, str] = {}
         self.made_for: dict[int, list[str]] = {}
         self.tied: set[int] = set()
+        self.spots: dict[int, tuple[str, float, float]] = {}  # sentence -> what was generated for it
+        self.when: list[tuple[float, float]] = []
         st, p = self.plan.style, self.plan
         base = None
         if p.base_clip:
@@ -288,7 +296,7 @@ class StoryRunner(Studio, Runner):
         self.state |= {"narration_id": n.id, "generated": n.kind == "generated"}
         wav, words, frames = self.listen(n, base)
         if p.brief:
-            refs, self.made_for = self.find_pictures(self.tale, frames / st.fps)
+            refs, self.made_for = self.find_pictures(self.tale, frames / st.fps, timeline.spans(self.tale.sentences, words, frames / st.fps))
             self.gather(refs)
         self.wanted, self.lines = {}, timeline.phrases(words)
         moments = self.survey()

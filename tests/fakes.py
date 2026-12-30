@@ -24,6 +24,8 @@ class FakeServers:
             app.router.add_post("/fal/{model:test/video}", self.generate)
             app.router.add_get("/fal/req/{i}", self.generated)
             app.router.add_get("/fal/req/{i}/status", self.generated)
+            app.router.add_post("/kling/text-to-video/{model}", self.kling_create)
+            app.router.add_get("/kling/tasks", self.kling_tasks)
             app.router.add_get("/v1/videos/search", self.stock)
             app.router.add_post("/v1/audio/speech", self.speech)
             app.router.add_post("/bot{token}/{method}", self.telegram)
@@ -52,6 +54,9 @@ class FakeServers:
         self.written = 0
         self.video_requests: list[tuple[dict, dict]] = []
         self.video_errors: dict[int, str] = {}
+        self.kling_orders: list[dict] = []
+        self.kling_refusals: list[tuple[int, int]] = []
+        self.kling_failed: set[str] = set()
         self.stock_queries: list[tuple[str, dict]] = []
         self.raw: list[dict] = []  # complete override responses
         self.updates: list[dict] = []
@@ -147,6 +152,19 @@ class FakeServers:
         if req.path.endswith("/status"):
             return web.json_response({"status": "COMPLETED"} | ({"error": self.video_errors[i]} if i in self.video_errors else {}))
         return web.json_response({"video": {"url": f"https://media.example.com/{i}.mp4"}})
+
+    async def kling_create(self, req: web.Request) -> web.Response:
+        if self.kling_refusals:
+            status, code = self.kling_refusals.pop(0)
+            return web.json_response({"code": code, "message": "no"}, status=status)
+        body = await req.json()
+        self.kling_orders.append({"model": req.match_info["model"], "auth": req.headers["Authorization"], "id": f"k{len(self.kling_orders)}"} | body)
+        return web.json_response({"code": 0, "data": {"id": self.kling_orders[-1]["id"], "status": "submitted"}})
+
+    async def kling_tasks(self, req: web.Request) -> web.Response:
+        found = [o for o in self.kling_orders if o["id"] == req.query.get("task_ids") or o["options"]["external_task_id"] == req.query.get("external_task_ids")]
+        return web.json_response({"code": 0, "data": [{"id": o["id"], "external_id": o["options"]["external_task_id"], "status": "failed" if o["id"] in self.kling_failed else "succeeded",
+                                                       "message": "content risk control", "outputs": [{"type": "video", "url": f"https://media.example.com/{o['id']}.mp4"}]} for o in found]})
 
     async def stock(self, req: web.Request) -> web.Response:
         self.stock_queries.append((req.query["query"], dict(req.headers)))

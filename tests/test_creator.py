@@ -1,4 +1,5 @@
 """Autonomous videos: writing, picture sources, scoring, scheduling. No rendering."""
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
 
@@ -124,6 +125,14 @@ def test_direction_follows_the_story():
     assert shots[0].move == "out" and [s.enter for s in shots].count("snap") + [s.enter for s in shots].count("flash") == 1
 
 
+def test_generated_shots_play_in_order_unless_faulty():
+    when, spots = [(0, 3), (3, 6)], {0: ("a", 0, 3), 1: ("a", 3, 5)}
+    cuts = [0, 30, 60, 90, 120, 150, 180]
+    got = timeline.follow(cuts, 30, when, spots, [], ["x", "y"])
+    assert [got[i].src for i in range(3)] == [0, 1, 2] and all(3 <= got[i].src <= 4 for i in range(3, 6)) and got[4].what == "y" and got[0].punch != got[1].punch
+    assert set(timeline.follow(cuts, 30, when, spots, [("a", 1.2, 1.8)], ["x", "y"])) == {0, 2, 3, 4, 5}
+
+
 def test_footage_from_the_last_video_is_avoided():
     from tests.test_story import library, shoot, talk
 
@@ -168,6 +177,54 @@ def test_the_key_is_only_sent_to_the_provider(fakes):
     fakes.video_errors = {0: "content policy"}
     with pytest.raises(visuals.VisualError, match="content policy"):
         visuals.collect(o)
+
+
+def kling(budget=6.0, **kw):
+    s = get_settings()
+    s.kling_api_key, s.visual_budget_usd = SecretStr("kling-key-123456"), budget
+    for k, v in kw.items():
+        setattr(s, k, v)
+
+
+def test_kling_gets_one_shot_per_sentence_within_the_budget():
+    lines = [("a boy in a red hat; running", "build", 2.6)] * 9 + [("a dark door opens", "twist", 4.1)] * 3
+    kling()
+    clips = visuals.storyboard(lines, "snowy night " * 30)
+    assert [k for c in clips for k, *_ in c["spots"]] == list(range(12)) and all(3 <= c["seconds"] <= 15 and len(c["spots"]) <= 6 for c in clips)
+    assert sum(c["cost"] for c in clips) <= 6 and all(b - a >= sec - 0.3 for c in clips for (k, a, b), sec in zip(c["spots"], [lines[k][2] for k, *_ in c["spots"]]))
+    for c in clips:
+        shots = re.findall(r"shot (\d), (\d+), ([^;]+);", c["prompt"])
+        assert [int(n) for n, _, _ in shots] == list(range(1, len(c["spots"]) + 1)) and sum(int(m) for _, m, _ in shots) == c["seconds"]
+        assert len(c["prompt"]) <= 2560 and all(len(w) <= 512 and "No text" in w for _, _, w in shots)
+    kling(2.0)
+    assert sum(c["cost"] for c in visuals.storyboard(lines, "x")) <= 2.0
+    kling(1.0)
+    with pytest.raises(visuals.VisualError, match="too small"):
+        visuals.storyboard(lines, "x")
+    assert "generated" not in visuals.problems()
+    kling(0)
+    assert "Kling costs $0.112 per second" in visuals.problems()["generated"]
+    kling(6, kling_model="kling-4.0-flash")
+    assert "has no 1080p" in visuals.problems()["generated"]
+
+
+def test_kling_orders_wait_recover_and_explain(fakes, monkeypatch):
+    monkeypatch.setattr(visuals, "POLL", 0.01)
+    kling()
+    fakes.kling_refusals = [(429, 1303)]  # too many at once: waits
+    o = visuals.submit("shot 1, 5, x;", 5, "job1-0")
+    assert visuals.submit("shot 1, 5, x;", 5, "job1-0") == o and len(fakes.kling_orders) == 1  # found again, not paid again
+    sent = fakes.kling_orders[0]
+    assert sent["auth"] == "Bearer kling-key-123456" and sent["model"] == "kling-3.0"
+    assert sent["settings"] == {"resolution": "1080p", "aspect_ratio": "9:16", "duration": 5, "audio": "off", "multi_shot": True}
+    assert visuals.collect(o) == "https://media.example.com/k0.mp4"
+    fakes.kling_failed = {"k0"}
+    with pytest.raises(visuals.VisualError, match="content risk"):
+        visuals.collect(o)
+    for status, code, text in ((429, 1102, "used up"), (401, 1002, "rejected"), (400, 1301, "content policy")):
+        fakes.kling_refusals = [(status, code)]
+        with pytest.raises(visuals.VisualError, match=text):
+            visuals.submit("x", 5, "job1-9")
 
 
 def test_library_matching():

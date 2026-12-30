@@ -229,3 +229,24 @@ def direct(shots: list[Shot], fps: int, sentences: list[Sentence], when: list[tu
         move = "out" if beat == "calm" or (beat == "setup" and i % 2) else "in"
         out.append(s.model_copy(update={"move": move, "enter": enter}))
     return out
+
+
+def follow(cuts: list[int], fps: int, when: list[tuple[float, float]], spots: dict[int, tuple[str, float, float]], banned: list[tuple[str, float, float]], whats: list[str]) -> dict[int, Shot]:
+    """A shot generated for a sentence plays in order while the sentence is spoken. Cuts inside it change the distance, like a second camera.
+    -> {number of the cut: shot}; stretches that were found faulty are left to `assign`."""
+    out, inside = {}, dict.fromkeys(spots, 0)
+    for i, (f0, f1) in enumerate(zip(cuts, cuts[1:])):
+        length, mid = (f1 - f0) / fps, (f0 + f1) / 2 / fps
+        k = next((j for j, (_, b) in enumerate(when) if mid < b), len(when) - 1)
+        if k not in spots:
+            continue
+        video, a, b = spots[k]
+        spoken = max(0.1, when[k][1] - when[k][0])
+        src = a + max(0.0, f0 / fps - when[k][0]) * min(1.0, (b - a) / spoken)  # a shot that is a little short overlaps itself slightly
+        src = round(max(a, min(src, b - length)), 3)
+        n, inside[k] = inside[k], inside[k] + 1
+        if any(v == video and min(e, src + length) - max(s, src) > 0.05 for v, s, e in banned):
+            continue
+        punch, cx = [(1.0, 0.5), (1.22, 0.5), (1.08, 0.46), (1.32, 0.54)][n % 4]
+        out[i] = Shot(f0=f0, f1=f1, video=video, src=src, line=0, punch=punch, cx=cx, what=whats[k][:200])
+    return out

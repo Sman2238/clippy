@@ -29,7 +29,7 @@ Estimated, not measured with real keys. The bot reports the real cost after each
 | Looking at new footage (once per recording), matching, review | $0.10-0.40 |
 | Local voice, music, effects, rendering | free |
 | Optional ElevenLabs voice, about 700 characters | about $0.21 at the assumed $0.30 per 1000 characters |
-| Optional generated clips | seconds × the model's price, at most `VISUAL_BUDGET_USD` per video |
+| Optional Kling clips (`kling-3.0`) | about $4.50 at 720p, $6 at 1080p, at most `VISUAL_BUDGET_USD` per video |
 
 All of it counts against `DAILY_BUDGET_USD`. One video a day is roughly $5-20 a month without generated clips.
 On 4 CPU cores a 45-second video took about 4-5 minutes in testing.

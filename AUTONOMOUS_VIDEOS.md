@@ -22,11 +22,28 @@ Tried in the order of `VISUAL_SOURCES`. **At least one must be ready.** Otherwis
 
 | Source | Needs | Notes |
 |---|---|---|
-| `generated` | `FAL_KEY`, `VIDEO_MODEL`, `VIDEO_USD_PER_SECOND`, `VISUAL_BUDGET_USD` above 0 | Paid, off by default. Orders are saved before waiting, so a restart does not pay twice |
+| `generated` | `KLING_API_KEY` and `VISUAL_BUDGET_USD` above 0 (or `FAL_KEY`, `VIDEO_MODEL`, `VIDEO_USD_PER_SECOND`) | Paid, off by default. A restart does not pay twice |
 | `library` | Your recordings in `storage/library/<game>/`, or sent in the chat | Catalogued by game, environment, activity and look. Recently shown scenes are avoided |
 | `stock` | Free `PEXELS_API_KEY` | Credited in the description. Not used for Roblox, Minecraft or other named games unless you ask |
 
 For Roblox and Minecraft, ten or more minutes of varied gameplay in the library is the practical start. Use only footage you may use.
+
+### Kling
+
+The best-looking source: every sentence gets a shot made for it, as long as the sentence, with the same style and character throughout.
+
+1. Create an API key on Kling's developer platform and add API balance. **Credits in the Kling app do not count for the API.**
+2. In `.env`: `KLING_API_KEY=…` and, for example, `VISUAL_BUDGET_USD=6`. Restart the services.
+
+| Model | 45-second video at 720p | at 1080p |
+|---|---|---|
+| `kling-3.0` (default, 1080p) | about $4.50 | about $6 |
+| `kling-3.0-turbo` | about $6 | about $7.50 |
+| `kling-4.0-flash` | about $5 | – |
+| `kling-4.0` | about $8.50 | about $12.50 |
+
+These include rounding each shot up to whole seconds. With a smaller budget the shots get shorter and are reused more. The cost also counts against
+`DAILY_BUDGET_USD` (10): raise it for more than one such video a day.
 
 ## Script
 
@@ -64,4 +81,4 @@ stops everything.
 
 ## Not yet proven
 
-Real Claude scripts, real gameplay, fal.ai, Pexels and hosted voices have not been run with real keys; tests use local stand-ins for them.
+Real Claude scripts, real gameplay, Kling, fal.ai, Pexels and hosted voices have not been run with real keys; tests use local stand-ins for them.

@@ -17,7 +17,7 @@ _PATTERNS = [
 
 def redact(text: str) -> str:
     s = get_settings()
-    for secret in (s.anthropic_api_key, s.telegram_bot_token, s.discord_bot_token, s.link_signing_key, s.elevenlabs_api_key, s.openai_api_key, s.fal_key, s.pexels_api_key):
+    for secret in (s.anthropic_api_key, s.telegram_bot_token, s.discord_bot_token, s.link_signing_key, s.elevenlabs_api_key, s.openai_api_key, s.fal_key, s.kling_api_key, s.pexels_api_key):
         if secret and len(secret.get_secret_value()) >= 8:
             text = text.replace(secret.get_secret_value(), "[redacted]")
     for p in _PATTERNS:

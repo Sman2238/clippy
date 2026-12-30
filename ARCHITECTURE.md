@@ -43,7 +43,7 @@ Jobs of kind `story` run in `workers/story.py` (`StoryRunner`, a subclass of the
 | `agent/autopilot.py` | Starting autonomous videos, several at once, daily schedule |
 | `agent/story.py`, `story_service.py` | Claude prompts for footage and review; creating, editing and listing stories |
 | `tools/voice.py`, `aligner.py`, `narration.py` | Narrator voices, word timing, pause tightening |
-| `tools/visuals.py` | fal.ai, Pexels and the footage library |
+| `tools/visuals.py` | Kling, fal.ai, Pexels and the footage library |
 | `tools/footage.py`, `timeline.py` | Usable moments; cuts, matching, camera moves |
 | `tools/sound.py`, `story_captions.py`, `story_render.py` | Music, effects, mixing; captions; ffmpeg render |
 | `tools/story_quality.py` | Measurements and the ten marks |

@@ -23,6 +23,7 @@ from tools.story_specs import Moment, Sentence, Tale
 log = logging.getLogger(__name__)
 GAP = {"reveal": 0.42, "twist": 0.45, "punchline": 0.4}  # a breath before the sentence that matters; other sentences follow after 0.2 s
 MAX_STUDIED = 10
+STYLE = {"roblox": "original toy-like blocky 3D game world, smooth plastic characters", "minecraft": "original voxel world made of cubes, soft light"}
 
 
 class Studio:
@@ -138,8 +139,9 @@ class Studio:
 
     # ------------------------------------------------ pictures
 
-    def find_pictures(self, tale: Tale, seconds: float) -> tuple[list[str], dict[int, list[str]]]:
+    def find_pictures(self, tale: Tale, seconds: float, when: list[tuple[float, float]]) -> tuple[list[str], dict[int, list[str]]]:
         """-> (video ids, {sentence: videos made or chosen for it}). Raises with a plain explanation when there is nothing to show."""
+        self.when = when
         if "pictures" in self.state:
             p = self.state["pictures"]
             return p["videos"], {int(k): v for k, v in p["made_for"].items()}
@@ -186,48 +188,64 @@ class Studio:
         return v
 
     def _generated(self, tale, seconds, need, game, made_for) -> list[tuple[Video, float]]:
-        s = get_settings()
-        n = visuals.affordable(seconds)
-        cost = s.video_seconds * s.video_usd_per_second
-        report = self.progress("visuals", f"generating {n} video clips")
-        groups = [list(g) for g in np.array_split(range(len(tale.sentences)), min(n, len(tale.sentences)))]
+        clips = self.state.get("clips") or self._clips(tale, seconds)
         orders: dict = self.state.setdefault("orders", {})
-        out = []
-        for i, g in enumerate(groups):  # order everything first: they are made at the same time
+        self.checkpoint(clips=clips)  # a restart must want the same clips, or it would pay for others
+        report = self.progress("visuals", f"generating {len(clips)} video clips")
+        out, failure = [], None
+        check_daily_budget(sum(c["cost"] for i, c in enumerate(clips) if str(i) not in orders))  # all or nothing: half the clips would be wasted money
+        for i, c in enumerate(clips):  # order everything first: they are made at the same time
             if str(i) not in orders:
                 self.guard()
-                check_daily_budget(cost)
-                orders[str(i)] = visuals.submit(self._prompt(tale, g))
-                record_cost(self.job.owner, self.job.id, "visuals", s.video_model, cost)
+                try:
+                    orders[str(i)] = visuals.submit(c["prompt"], c["seconds"], f"{self.job.id}-{i}")
+                except visuals.VisualError as e:  # what is ordered is paid for, so use it
+                    log.warning("job %s: clip %d not ordered: %s", self.job.id, i, e)
+                    failure = e
+                    continue
+                record_cost(self.job.owner, self.job.id, "visuals", orders[str(i)]["model"], c["cost"])
                 self.checkpoint(orders=orders)  # a restart must not order (and pay) again
-        failure = None
-        for i, g in enumerate(groups):
-            o = orders[str(i)]
+        for i, c in enumerate(clips):
+            if not (o := orders.get(str(i))):
+                continue
+            first = c["spots"][0][0]
             try:
                 if "video" not in o:
                     path = visuals.fetch(visuals.collect(o, self.cancelled), f"{self.job.id}-{i}.mp4", self.cancelled)
                     o["video"] = self._keep(path, f"generated:{o['model']}", path.name, {"kind": "generated for this story", "model": o["model"], "prompt": o["prompt"]},
                                             {"game": f"{tale.genre} style" if game else "", "folder": game or "", "environment": tale.look[:80], "activities": [], "look": tale.look[:80],
-                                             "gameplay": True, "what": tale.sentences[g[0]].show[:200]}).id
+                                             "gameplay": True, "what": tale.sentences[first].show[:200]}).id
                     self.checkpoint(orders=orders)
             except visuals.VisualError as e:  # one failed clip does not lose the others
                 log.warning("job %s: clip %d: %s", self.job.id, i, e)
                 failure = e
                 continue
             v = self._video(o["video"])
-            for k in g:
+            for k, *spot in c["spots"]:
                 made_for.setdefault(int(k), []).append(v.id)
+                if spot:
+                    tale.spots[int(k)] = (v.id, *spot)
             out.append((v, v.duration))
-            report((i + 1) / len(groups))
+            report((i + 1) / len(clips))
         if not out and failure:
             raise failure
         return out
+
+    def _clips(self, tale: Tale, seconds: float) -> list[dict]:
+        """What to order. Kling gets a shot list with one shot per sentence; other models get one scene per clip."""
+        s = get_settings()
+        if s.kling_api_key:
+            look = ", ".join(x for x in (STYLE.get(tale.genre), tale.look) if x)[:230]
+            return visuals.storyboard([(x.show or x.text, x.beat, b - a) for x, (a, b) in zip(tale.sentences, self.when)], look)
+        n = visuals.affordable(seconds)
+        return [{"prompt": self._prompt(tale, list(g)), "seconds": s.video_seconds, "cost": s.video_seconds * s.video_usd_per_second, "spots": [[int(k)] for k in g]}
+                for g in np.array_split(range(len(tale.sentences)), min(n, len(tale.sentences)))]
 
     @staticmethod
     def _prompt(tale: Tale, group: list[int]) -> str:
         """Several sentences share one clip, so it is asked to contain visible action."""
         scenes = "; then ".join(dict.fromkeys(tale.sentences[k].show.rstrip(". ") for k in group))
-        style = {"roblox": "original toy-like blocky 3D game world, smooth plastic characters", "minecraft": "original voxel world made of cubes, soft light"}.get(tale.genre, "")
+        style = STYLE.get(tale.genre, "")
         return f"{scenes}. Style: {', '.join(x for x in (style, tale.look) if x)}. Vertical shot, moving camera, lively action, no text, no logos, no user interface."[:1500]
 
     def _library(self, tale, seconds, need, game, made_for) -> list[tuple[Video, float]]:
@@ -326,7 +344,13 @@ class Studio:
         out = {}
         for ln in self.lines:
             k = next((j for j, (a, b) in enumerate(when) if a - 0.02 <= (ln.start + ln.end) / 2 < b), None)
-            if k in made_for:
+            if k in self.spots:  # this sentence has its own shot inside a longer clip
+                video, a, b = self.spots[k]
+                at = a + (b - a) * min(1, max(0, ((ln.start + ln.end) / 2 - when[k][0]) / max(0.1, when[k][1] - when[k][0])))
+                mine = [i for i, m in enumerate(moments) if m.video == video and m.kind not in footage.UNUSABLE]
+                near = [i for i in mine if a - 0.2 <= moments[i].t <= b + 0.2] or mine
+                out[ln.index] = sorted(near, key=lambda i: abs(moments[i].t - at))[:8]
+            elif k in made_for:
                 out[ln.index] = [i for i, m in enumerate(moments) if m.video in made_for[k] and m.kind not in footage.UNUSABLE][:8]
         return {k: v for k, v in out.items() if v}
 

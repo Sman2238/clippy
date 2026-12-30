@@ -113,6 +113,52 @@ def test_generated_clips_are_ordered_once_even_after_a_crash(fakes, media, monke
     assert "sentence 1" in vids[third.video].license["prompt"]  # the opening shows the clip made for the opening
 
 
+def test_kling_makes_a_shot_for_every_sentence(game_files, fakes, monkeypatch):
+    from tools.ffmpeg import run as ff
+
+    def fetch(url, name, cancelled=None):
+        out = get_settings().footage / name
+        ff(["-v", "error", "-stream_loop", "-1", "-i", str(game_files[int(url[-5]) % 2]), "-t", "15", "-vf", "crop=404:720,scale=720:1280", "-an", "-preset", "ultrafast", str(out)])
+        return out
+    monkeypatch.setattr(visuals, "fetch", fetch)
+    s = get_settings()
+    s.qc_enabled = False
+    s.kling_api_key, s.visual_budget_usd = SecretStr("kling-key-123456"), 5
+    real, calls = visuals.collect, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("power cut")
+        return real(*a, **k)
+    monkeypatch.setattr(visuals, "collect", flaky)
+    j = autopilot.create(O, "telegram", "42", genre="roblox", seconds=24)[0]
+    pipeline.run(j.id)
+    j = run(j)
+    sp = spec(j)
+    clips = j.state["clips"]
+    assert len(fakes.kling_orders) == len(clips) >= 2 and sum(len(c["spots"]) for c in clips) == len(sp.tale.sentences)
+    with session_scope() as db:
+        assert sum(db.scalars(select(ApiUsage.cost_usd).where(ApiUsage.purpose == "visuals"))) == pytest.approx(sum(c["cost"] for c in clips))
+    # what is on screen while a sentence is spoken comes from the shot made for it
+    from tools import timeline
+    when = timeline.spans(sp.tale.sentences, sp.words, sp.frames / sp.style.fps)
+    good, table = 0, []
+    for sh in sp.shots:
+        t = (sh.f0 + sh.f1) / 2 / sp.style.fps
+        k = next(i for i, (a, b) in enumerate(when) if t < b)
+        video, a, b = sp.tale.spots[k]
+        table.append((round(sh.f0 / 30, 1), round(sh.f1 / 30, 1), "says", k, [round(x, 1) for x in when[k]], "needs", video[:3], a, b, "got", sh.video[:3], sh.src))
+        good += sh.video == video and sh.src < b + 0.5 and sh.src + (sh.f1 - sh.f0) / sp.style.fps > a - 0.5
+    assert good == len(sp.shots), "\n".join(map(str, table))
+    assert not any(p.video == q.video and p.punch == q.punch and abs(p.src + (p.f1 - p.f0) / 30 - q.src) < 0.25 for p, q in zip(sp.shots, sp.shots[1:]))  # every cut can be seen
+    e = spec(run(story_service.edit_story(O, "telegram", "42", changes={"shot_seconds": 0.8})[0]))  # faster cuts keep the pictures with their sentences
+    assert len(e.shots) > len(sp.shots) and len(fakes.kling_orders) == len(clips)
+    for sh in e.shots:
+        k = next(i for i, (a, b) in enumerate(when) if (sh.f0 + sh.f1) / 60 < b)
+        assert sh.video == e.tale.spots[k][0]
+
+
 def test_stock_is_credited_and_used_where_it_belongs(fakes, media):
     s = get_settings()
     s.qc_enabled = False

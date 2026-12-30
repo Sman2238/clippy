@@ -83,6 +83,10 @@ class Settings(BaseSettings):
 
     # --- autonomous videos: where pictures come from, in this order. Sources without a key or budget are skipped.
     visual_sources: CsvStrs = ["generated", "library", "stock"]
+    kling_api_key: SecretStr | None = None      # from Kling's developer platform; preferred over fal.ai when both are set
+    kling_base_url: str = "https://api-singapore.klingai.com"
+    kling_model: Literal["kling-3.0", "kling-3.0-turbo", "kling-4.0", "kling-4.0-flash"] = "kling-3.0"
+    kling_resolution: Literal["720p", "1080p"] = "1080p"
     fal_key: SecretStr | None = None
     fal_base_url: str = "https://queue.fal.run"
     video_model: str | None = None              # a text-to-video model on fal.ai, e.g. xai/grok-imagine-video/text-to-video

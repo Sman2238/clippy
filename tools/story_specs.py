@@ -94,6 +94,7 @@ class Tale(BaseModel):
     scores: dict = {}       # the script editor's verdict
     credits: list[str] = []
     origins: dict[str, int] = {}  # where the footage came from
+    spots: dict[int, tuple[str, float, float]] = {}  # sentence -> the video and stretch generated for it
 
 
 class StoryPlan(BaseModel):

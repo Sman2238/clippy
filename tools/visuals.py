@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 from collections.abc import Callable
@@ -16,7 +17,13 @@ from tools.files import VIDEO_EXT
 
 log = logging.getLogger(__name__)
 POLL = 5.0
-GENERATION_TIMEOUT = 900
+GENERATION_TIMEOUT = 1800
+# Kling: list price in USD per second without sound, (720p, 1080p), from kling.ai/document-api/pricing, December 2026; longest clip in seconds
+KLING = {"kling-3.0": (0.084, 0.112, 15), "kling-3.0-turbo": (0.112, 0.14, 15), "kling-4.0": (0.157, 0.235, 30), "kling-4.0-flash": (0.094, None, 20)}
+KLING_SHOTS, KLING_PROMPT = 6, 2500
+LEAST = 8  # seconds of generated pictures below which a video is not worth starting
+CAMERA = {"setup": "wide establishing shot, slow drift", "build": "medium shot, slow push-in", "reveal": "fast push-in to a close-up", "twist": "sudden dramatic close-up, low angle",
+          "punchline": "close-up on the reaction", "calm": "wide shot, slow pull-back"}
 Check = Callable[[], bool] | None
 PEXELS_TERMS = "Pexels License: free to use, also commercially (pexels.com/license)"
 
@@ -28,8 +35,13 @@ class VisualError(MediaError):
 def problems() -> dict[str, str]:
     """Why a source cannot be used right now. Sources that work are missing here."""
     s, out = get_settings(), {}
-    if not s.fal_key:
-        out["generated"] = "AI video generation is not set up (FAL_KEY)"
+    if s.kling_api_key:
+        if not kling_price():
+            out["generated"] = f"{s.kling_model} has no {s.kling_resolution} (KLING_RESOLUTION)"
+        elif s.visual_budget_usd < LEAST * kling_price():
+            out["generated"] = f"the budget for generated pictures is ${s.visual_budget_usd:g} per video (VISUAL_BUDGET_USD); Kling costs ${kling_price():g} per second"
+    elif not s.fal_key:
+        out["generated"] = "AI video generation is not set up (KLING_API_KEY or FAL_KEY)"
     elif not s.video_model or not s.video_usd_per_second:
         out["generated"] = "AI video generation needs VIDEO_MODEL and its price VIDEO_USD_PER_SECOND"
     elif s.visual_budget_usd < s.video_seconds * s.video_usd_per_second:
@@ -48,6 +60,104 @@ def affordable(seconds: float) -> int:
     return min(need, int(s.visual_budget_usd / (s.video_seconds * s.video_usd_per_second) + 1e-6))
 
 
+def kling_price() -> float | None:
+    s = get_settings()
+    return KLING[s.kling_model][s.kling_resolution == "1080p"]
+
+
+def storyboard(shots: list[tuple[str, str, float]], look: str) -> list[dict]:
+    """One shot per sentence, as long as the sentence, packed into as few Kling clips as possible and within the budget.
+    shots: [(what to show, beat, seconds)]. -> [{prompt, seconds, cost, spots: [(sentence, from, to)]}]"""
+    s = get_settings()
+    price, longest = kling_price(), KLING[s.kling_model][2]
+    for share in (1, 0.85, 0.7, 0.6, 0.5, 0.4, 0.3):  # a small budget gives shorter shots, not missing scenes; the editor fills up by reusing them
+        lengths = [min(longest, max(1 if share < 1 else 2, math.ceil(sec * share - 0.25))) for _, _, sec in shots]
+        packs: list[list[int]] = [[]]
+        for k, sec in enumerate(lengths):
+            if len(packs[-1]) == KLING_SHOTS or sum(lengths[j] for j in packs[-1]) + sec > longest:
+                packs.append([])
+            packs[-1].append(k)
+        for p in packs:
+            lengths[p[-1]] += max(0, 3 - sum(lengths[j] for j in p))  # three seconds is the shortest clip
+        if sum(lengths) * price <= s.visual_budget_usd + 1e-9:
+            break
+    else:
+        raise VisualError(f"VISUAL_BUDGET_USD=${s.visual_budget_usd:g} is too small: this story needs at least ${sum(lengths) * price:.2f} at Kling")
+    out = []
+    for p in packs:
+        room = min(512, KLING_PROMPT // len(p) - 20)
+        parts, spots, t = [], [], 0
+        for n, k in enumerate(p, 1):
+            show, beat, _ = shots[k]
+            tail = f". {CAMERA[beat]}. {look}. No text, no logos"
+            words = (show.strip(" .")[: max(60, room - len(tail))] + tail)[:room].replace(";", ",")
+            parts.append(f"shot {n}, {lengths[k]}, {words};" if s.kling_model.startswith("kling-3") else f"Shot {n} ({lengths[k]}s): {words}.")
+            spots.append((k, t, t + lengths[k]))
+            t += lengths[k]
+        out.append({"prompt": " ".join(parts), "seconds": t, "cost": t * price, "spots": spots})
+    return out
+
+
+def _kling(method: str, path: str, **kw):
+    """-> the data of the answer. Waits while Kling is still busy with our other clips."""
+    s = get_settings()
+    end = time.monotonic() + GENERATION_TIMEOUT
+    while True:
+        try:
+            r = httpx.request(method, s.kling_base_url + path, headers={"Authorization": f"Bearer {s.kling_api_key.get_secret_value()}"}, timeout=60, **kw)
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Kling could not be reached: {type(e).__name__}") from e
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        code = body.get("code")
+        if r.status_code == 200 and code == 0:
+            return body["data"]
+        if code in (1302, 1303) and time.monotonic() < end:
+            time.sleep(POLL * 2)
+            continue
+        if r.status_code >= 500:
+            raise RuntimeError(f"Kling answered {r.status_code}")
+        why = {1101: "the account has no balance left", 1102: "the resource pack is used up or expired", 1103: "the key may not use this model",
+               1301: "the content policy blocked this scene"}.get(code) or ("the API key was rejected" if r.status_code == 401 else str(body.get("message") or r.status_code)[:200])
+        raise VisualError(f"Kling refused: {why}.")
+
+
+def _kling_submit(prompt: str, seconds: int, ref: str) -> dict:
+    s = get_settings()
+    try:  # ordered just before a crash? Then it is paid for already.
+        known = [t for t in _kling("GET", "/tasks", params={"external_task_ids": ref}) or [] if t.get("external_id") == ref]
+    except VisualError:
+        known = []
+    if known:
+        task = known[0]
+    else:
+        settings = {"resolution": s.kling_resolution, "aspect_ratio": "9:16", "duration": seconds}
+        if s.kling_model == "kling-3.0":
+            settings |= {"audio": "off", "multi_shot": True}
+        task = _kling("POST", f"/text-to-video/{s.kling_model}", json={"prompt": prompt, "settings": settings, "options": {"external_task_id": ref, "watermark_info": {"enabled": False}}})
+    return {"provider": "kling", "id": task["id"], "prompt": prompt, "model": s.kling_model}
+
+
+def _kling_collect(order: dict, cancelled: Check) -> str:
+    end = time.monotonic() + GENERATION_TIMEOUT
+    while True:
+        task = next((t for t in _kling("GET", "/tasks", params={"task_ids": order["id"]}) or [] if t["id"] == order["id"]), {})
+        if task.get("status") == "failed":
+            raise VisualError(f"Kling could not make this clip: {str(task.get('message'))[:200]}")
+        if task.get("status") == "succeeded":
+            url = next((o.get("url") for o in task.get("outputs") or [] if o.get("type") == "video"), None)
+            if not url:
+                raise VisualError("Kling returned no video.")
+            return url
+        if cancelled and cancelled():
+            raise Cancelled("cancelled")
+        if time.monotonic() > end:
+            raise VisualError("Kling took too long.")
+        time.sleep(POLL)
+
+
 def _call(method: str, url: str, **kw) -> dict:
     s = get_settings()
     if not url.startswith(s.fal_base_url + "/"):  # the key goes nowhere else
@@ -64,15 +174,19 @@ def _call(method: str, url: str, **kw) -> dict:
     return r.json()
 
 
-def submit(prompt: str) -> dict:
+def submit(prompt: str, seconds: int = 0, ref: str = "") -> dict:
     """Order one clip. The answer must be saved before anything else happens: it is already being paid for."""
     s = get_settings()
+    if s.kling_api_key:
+        return _kling_submit(prompt, seconds, ref)
     r = _call("POST", f"{s.fal_base_url}/{s.video_model}", json={"prompt": prompt, "aspect_ratio": "9:16", "duration": s.video_seconds} | s.video_extra)
     return {"status": r["status_url"], "result": r["response_url"], "prompt": prompt, "model": s.video_model}
 
 
 def collect(order: dict, cancelled: Check = None) -> str:
     """Wait for an ordered clip. -> its download address"""
+    if order.get("provider") == "kling":
+        return _kling_collect(order, cancelled)
     end = time.monotonic() + GENERATION_TIMEOUT
     while (state := _call("GET", order["status"]))["status"] != "COMPLETED":
         if cancelled and cancelled():

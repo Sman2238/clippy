@@ -15,14 +15,14 @@
 | 11 Discord | message handling tested with stand-in objects; never connected to Discord | `test_discord.py` |
 | 12 Deployment | installer, reboot, crash restart, backup and restore tested under systemd in a container | |
 | 13 Gaming Story Mode | done with real local voice, alignment and rendering on synthetic gameplay | `test_story*.py`, `test_processes.py` |
-| 14 Autonomous videos | done; Claude, fal.ai, Pexels and hosted voices only against local stand-ins | `test_creator*.py`, `test_processes.py` |
+| 14 Autonomous videos | done; Claude, Kling, fal.ai, Pexels and hosted voices only against local stand-ins | `test_creator*.py`, `test_processes.py` |
 
 ## TODO
 
 - [ ] Install on the real server; send one real podcast through and tune prompts on the result
 - [ ] First autonomous videos with real gameplay and a real Claude key; judge scripts and marks by eye
 - [ ] ElevenLabs: add key and voice when wanted, listen to the delivery settings
-- [ ] Generated clips: choose a fal.ai model and budget (paid, needs the user's decision), test for real
+- [ ] Kling: add API key, balance and budget (paid, needs the user's decision), make one real video, judge the pictures
 - [ ] Verify with real Telegram, Discord and Anthropic credentials
 - [ ] Replace estimates in COST_ESTIMATE.md with measured numbers
 - [ ] Test NVENC / Quick Sync / VAAPI on real hardware
