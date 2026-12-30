@@ -65,10 +65,11 @@ Telegram's cloud lets bots receive 20 MB and send 50 MB. For longer videos:
   limits to 2000. Its download folder must be readable by `autoclipper`.
 
 Music goes in `assets/music`, logos (PNG) in `assets/logos`. Use only music you have the rights to.
+Gameplay for autonomous videos goes in `storage/library/<game>/`, own sound effects in `assets/sfx` ([details](AUTONOMOUS_VIDEOS.md)).
 
 ## Commands
 
-`/start` `/help` `/status` `/upload` `/jobs` `/clips [job]` `/settings [name value|reset]` `/memory [rule|note|forget …]` `/cancel [id]` `/retry [id]` `/usage`.
+`/create [genre seconds topic]` `/schedule [per day genres seconds zone|on|off]` `/story` `/start` `/help` `/status` `/upload` `/jobs` `/clips [job]` `/settings [name value|reset]` `/memory [rule|note|forget …]` `/cancel [id]` `/retry [id]` `/usage`.
 They work even when Claude is unavailable. Everything else is plain language. On Discord, mention the bot (or DM it) and use `!` instead of `/`.
 
 ## Discord

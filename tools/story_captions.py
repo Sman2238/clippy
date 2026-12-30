@@ -123,7 +123,9 @@ def build(words: list[Word], frames: int, style: StoryStyle) -> str:
             else:
                 parts = []
                 for i, t in enumerate(texts):
-                    if i >= spoken:
+                    if i >= spoken and style.caption_highlight:
+                        parts.append(t)  # the phrase is up as a whole, the colour shows where the voice is
+                    elif i >= spoken:
                         parts.append(rf"{{\alpha&HFF&}}{t}{{\r}}")  # keeps its place, so nothing jumps when it appears
                     elif i == spoken - 1:
                         col = rf"\1c{ass_color(style.caption_highlight)}&" if style.caption_highlight else ""

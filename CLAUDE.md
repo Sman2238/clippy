@@ -1,7 +1,7 @@
 # Auto Clipper
 
 Autonomous video clipping agent, controlled by Telegram (Discord optional), running on the user's Linux server in `/opt/auto-clipper`.
-Not a website. Start with ARCHITECTURE.md; status and TODO live in DEVELOPMENT_ROADMAP.md: keep both current.
+Not a website. Start with ARCHITECTURE.md, then GAMING_STORY_MODE.md and AUTONOMOUS_VIDEOS.md; status and TODO live in DEVELOPMENT_ROADMAP.md: keep both current.
 
 ## Commands
 
@@ -22,7 +22,10 @@ Set `PYTEST_SUITE=a..g` to run test files side by side: each letter gets its own
 - The model gets no shell and no raw paths. New abilities go through the registry; publishing, spending or destroying needs `sensitive=True`.
 - Only `tools/ffmpeg.py` starts processes, always with argument lists. User text never enters a filter graph or an unescaped ASS line.
 - Every user- or model-supplied path goes through `tools/files.py`, every URL through `tools/download.py`.
-- Claude chooses sentences; code computes timestamps.
+- Claude chooses sentences and writes stories; code computes timestamps, cuts and cues.
+- Quality marks: measure what can be measured, leave the rest unrated if nobody judged it. An unrated or low mark means not passed.
+- Only use footage the user supplied, generated for the job, or licensed stock with its credit stored in `videos.license`.
+- Paid pictures and voices go through `llm.check_daily_budget` and `record_cost`; order once, checkpoint, then collect.
 - Workers write through `Runner._update` (ownership token). Long steps must poll `cancelled` and checkpoint when done.
 - Secrets only in `.env`. Tests must not call real APIs; `tests/fakes.py` speaks the wire formats.
 - On the server, stay away from `trading-api` and everything else that is not `auto-clipper-*`.

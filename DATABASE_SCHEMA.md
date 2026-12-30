@@ -123,7 +123,7 @@ Audit log of everything the model requested.
 
 ## videos
 
-Original sources, one row per owner and content hash. Never modified; `deleted` marks approved deletions.
+Source videos. `card` describes the content for the footage library, `license` says where stock or generated clips came from.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -140,11 +140,9 @@ Original sources, one row per owner and content hash. Never modified; `deleted` 
 | fps | DOUBLE |  |
 | has_audio | BOOLEAN |  |
 | deleted | BOOLEAN |  |
+| card | JSONB | nullable |
+| license | JSONB | nullable |
 | created_at | DATETIME |  |
-
-unique(owner, sha256)  
-index ix_videos_owner(owner)  
-index ix_videos_sha256(sha256)
 
 ## jobs
 
@@ -204,6 +202,62 @@ Rendered results. `status`: done, rejected (held back by quality control). `qual
 
 unique(job_id, rank)  
 index ix_clips_job_id(job_id)
+
+## narrations
+
+Recorded or generated narrations. `tts_key` identifies a generated one, so the same text is never paid twice.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | VARCHAR(12) | primary key |
+| owner | VARCHAR(80) |  |
+| kind | VARCHAR(12) |  |
+| name | VARCHAR(300) |  |
+| path | TEXT |  |
+| sha256 | VARCHAR(64) |  |
+| duration | DOUBLE |  |
+| script | TEXT | nullable |
+| provider | VARCHAR(20) | nullable |
+| voice | VARCHAR(80) | nullable |
+| tts_key | VARCHAR(64) | nullable |
+| created_at | DATETIME |  |
+
+## story_ideas
+
+Every story the agent told, so it does not tell it again.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | INTEGER | primary key |
+| owner | VARCHAR(80) |  |
+| job_id | VARCHAR(12) |  |
+| genre | VARCHAR(20) |  |
+| title | VARCHAR(200) |  |
+| premise | TEXT |  |
+| script | TEXT |  |
+| created_at | DATETIME |  |
+
+## schedules
+
+Automatic daily videos. `last_slot` is claimed before a video starts, so a slot runs once.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | VARCHAR(12) | primary key |
+| owner | VARCHAR(80) |  |
+| platform | VARCHAR(20) |  |
+| chat_id | VARCHAR(40) |  |
+| per_day | INTEGER |  |
+| genres | JSONB |  |
+| topic | TEXT |  |
+| seconds | INTEGER |  |
+| first_hour | INTEGER |  |
+| last_hour | INTEGER |  |
+| timezone | VARCHAR(60) |  |
+| active | BOOLEAN |  |
+| made | INTEGER |  |
+| last_slot | DATETIME | nullable |
+| created_at | DATETIME |  |
 
 ## Changing the schema
 

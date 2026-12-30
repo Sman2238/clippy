@@ -116,12 +116,18 @@ def test_caption_settings():
     words = [Word(text=t, start=i * 0.4, end=i * 0.4 + 0.35) for i, t in enumerate("one {two} three supercalifragilisticexpialidocious".split())]
     ass = story_captions.build(words, 60, StoryStyle(caption_words=3, caption_highlight="#FF0000", caption_case="upper", caption_animation="none", caption_outline=0, caption_y=20))
     lines = [x for x in ass.splitlines() if x.startswith("Dialogue")]
-    assert r"\pos(540,384)" in lines[0] and lines[0].count("FF&") >= 2 and "\\1c&H000000FF&}TWO" in lines[1] and "{two}" not in ass.lower()
+    assert r"\pos(540,384)" in lines[0] and lines[0].endswith("ONE{\\r} TWO THREE") and "\\1c&H000000FF&}TWO" in lines[1] and "{two}" not in ass.lower()
     size = int(re.search(r"\\fs(\d+)", lines[-1])[1])
     assert story_captions.text_width("SUPERCALIFRAGILISTICEXPIALIDOCIOUS", story_captions.fonts()["Nunito Black"], size) <= 1080 * 0.91
     assert "Dialogue" not in story_captions.build(words, 60, StoryStyle(captions=False))
     with pytest.raises(ValueError, match="Available: Anton"):
         story_service.style_for(O, {"caption_font": "Papyrus"})
+
+
+def test_groups_without_a_colour_build_up_word_by_word():
+    words = [Word(text=t, start=i * 0.4, end=i * 0.4 + 0.35) for i, t in enumerate("one two three".split())]
+    lines = [x for x in story_captions.build(words, 60, StoryStyle(caption_words=3, caption_animation="none")).splitlines() if x.startswith("Dialogue")]
+    assert lines[0].count(r"\alpha&HFF&") == 2 and lines[2].count("alpha") == 0
 
 
 def test_unreadably_short_words_join_the_next():

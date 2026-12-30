@@ -19,6 +19,21 @@ About $0.50 with `CLAUDE_MODEL=claude-sonnet-5-6`. Setting `QC_VISION=false` sav
 
 At 20 such jobs a month: roughly $20 in API usage. Built-in limits: `DAILY_BUDGET_USD=10`, `JOB_BUDGET_USD=3`.
 
+## Autonomous 45-second video
+
+Estimated, not measured with real keys. The bot reports the real cost after each job.
+
+| Step | Cost |
+|---|---|
+| Script and critical second reading, 1-4 rounds | $0.05-0.30 |
+| Looking at new footage (once per recording), matching, review | $0.10-0.40 |
+| Local voice, music, effects, rendering | free |
+| Optional ElevenLabs voice, about 700 characters | about $0.21 at the assumed $0.30 per 1000 characters |
+| Optional generated clips | seconds × the model's price, at most `VISUAL_BUDGET_USD` per video |
+
+All of it counts against `DAILY_BUDGET_USD`. One video a day is roughly $5-20 a month without generated clips.
+On 4 CPU cores a 45-second video took about 4-5 minutes in testing.
+
 ## Time, on 4 CPU cores without a GPU
 
 Measured on an Intel Xeon 2.1 GHz: Whisper `small` 5.3× real time, diarization about 11×, 1080×1920 rendering about 3×.

@@ -145,7 +145,8 @@ def encoder_args(encoder: str, threads: int) -> list[str]:
             i = args.index(flag)
             del args[i: i + 2]
     return [*args, "-b:v", f"{rate:g}M", "-minrate", f"{rate * 0.86:g}M", "-maxrate", f"{min(20, rate * 1.35):g}M", "-bufsize", f"{rate * 1.5:g}M",
-            *(["-x264-params", "nal-hrd=vbr:filler=1"] if encoder == "libx264" else [])]
+            # Sliced threads: with a bitrate cap, x264's frame threads give a slightly different file on every run.
+            *(["-x264-params", "nal-hrd=vbr:filler=1:sliced-threads=1"] if encoder == "libx264" else [])]
 
 
 def small_copy(master: Path, limit_bytes: int, cancelled: Check = None) -> Path:

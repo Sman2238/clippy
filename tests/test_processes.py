@@ -105,6 +105,18 @@ def test_gameplay_album_and_voice_message_become_a_story(game_files, voiceover, 
     assert "three hours into this run" in said and "castle went dark" in said
 
 
+def test_one_sentence_in_telegram_makes_a_video(gameplay, fakes, spawn):
+    spawn("telegram")
+    spawn("worker")
+    fakes.chat_script = [tool("create_video", genre="roblox", topic="a Christmas story", seconds=14), [{"type": "text", "text": "On it. I'll send it here."}]]
+    fakes.push_message("Make me a 14-second Roblox Christmas story.")
+    _, form = fakes.wait(lambda: next(((m, f) for m, f in fakes.sent if m == "sendVideo"), None), 330, "the finished video")
+    assert form["chat_id"] == "42" and form["video"][4:8] == b"ftyp" and "Story number 1" in form["caption"]
+    fakes.wait(lambda: any("To paste under the video" in t for t in fakes.texts()), 20, "the summary")
+    shown = " ".join(fakes.texts() + fakes.texts("editMessageText"))
+    assert "14 s roblox video: a Christmas story" in shown and ("writing the story" in shown or "recording the narration" in shown)
+
+
 def test_kill_minus_nine_mid_render_then_restart(video, fakes, spawn):
     j, _ = service.create_job(O, "telegram", "42", video.id, memory.build_plan(O, {"clip_count": 2, "min_seconds": 10, "max_seconds": 30}))
     w = spawn("worker")

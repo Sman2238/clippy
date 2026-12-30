@@ -232,7 +232,7 @@ class StoryRunner(Studio, Runner):
             rep = story_quality.check(out, spec, files, wav, work, self.cancelled)
             self.guard()
             opinion = self.look_over(out, spec, rep, work)
-            card = story_quality.scorecard(rep, opinion, spec.tale, s_.story_min_score)
+            card = story_quality.scorecard(rep, opinion, spec.tale, s_.story_min_score, spec.style.voice_provider or s_.tts_provider)
             replace = sorted({n - 1 for n in opinion.replace if 1 <= n <= len(spec.shots)}) if opinion else []
             score = rep.score
             if opinion:
@@ -334,6 +334,8 @@ class StoryRunner(Studio, Runner):
                 short = [story_quality.NAMES[k] for k in card["below"]]
                 text += "\n\nQuality check NOT passed: " + "; ".join(x for x in (f"below {card['minimum']:g}/10 in {', '.join(short)}" if short else "",
                                                                                 f"not judged: {', '.join(story_quality.NAMES[k] for k in card['unrated'])}" if card["unrated"] else "") if x) + f". Marks: {marks}."
+        if card and spec.tale:
+            text += " Narration, audio and caption marks are measured; whether the voice sounds natural is for you to judge."
         left = [i["detail"] for i in quality.get("technical", {}).get("issues", [])]
         if left:
             text += f" Known flaws: {'; '.join(left)}."

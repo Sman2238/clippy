@@ -9,8 +9,11 @@ storage/processing/*
 storage/completed/*
 storage/failed/*
 storage/voices/*
+storage/library/*
+storage/footage/*
 storage/backups/
 models/*
 assets/music/*
 assets/logos/*
+assets/sfx/*
 !**/.gitkeep

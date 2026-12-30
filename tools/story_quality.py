@@ -112,7 +112,7 @@ NAMES = {"story": "story", "hook": "opening hook", "narration": "narration", "au
          "relevance": "footage fit", "visuals": "picture quality", "editing": "editing and pacing", "overall": "overall"}
 
 
-def scorecard(rep: StoryReport, opinion, tale, minimum: float) -> dict:
+def scorecard(rep: StoryReport, opinion, tale, minimum: float, voice: str = "local") -> dict:
     """Ten marks out of ten. What can be measured is measured; the rest is Claude's judgement of the script and of one picture per shot.
     A category nobody could judge has no mark, and a video with a missing mark has not passed."""
     codes = {i.code for i in rep.issues}
@@ -126,6 +126,8 @@ def scorecard(rep: StoryReport, opinion, tale, minimum: float) -> dict:
         m["story"], m["hook"] = tale.scores.get("story"), tale.scores.get("hook")
     m["narration"] = less((wps > 4.2 or wps < 1.8, 2.5), (4.2 >= wps > 3.8, 1), (pv is not None and pv < 1.2, 3), (pv is not None and 1.2 <= pv < 2, 1.5), (bool(wer) and wer > 0.12, 1),
                           (bool(wer) and wer > 0.25, 2), (bool(rep.mumbled), 1.5 + 0.5 * len(rep.mumbled)), ("dead_air" in codes, 2))
+    if tale:  # clarity, pace and melody can be measured, but not how human it sounds; the small local voice is less expressive than a hosted one
+        m["narration"] = min(m["narration"], 8.5 if voice == "local" else 9.5)
     lead = rep.sound.get("music_below_voice_db")
     m["audio_mix"] = less(("loudness" in codes, 3), (rep.loudness_lufs is not None and abs(rep.loudness_lufs - TARGET_LUFS) > 1.2, 1), ("clipping" in codes, 4),
                           (rep.true_peak_db is not None and rep.true_peak_db > -1, 2.5), (lead is not None and lead < 11, 3), ("dead_air" in codes, 1.5))

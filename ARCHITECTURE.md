@@ -32,6 +32,22 @@ Discord  ──► bots/discord_bot ──┤► bots/core ► agent/brain ┤
 | select | Claude proposes sentence ranges, code computes cut points, Claude ranks | shortlist, final candidates |
 | clips | per clip: framing → audio → render → measure → review → correct → deliver | after every clip |
 
+## Story jobs
+
+Jobs of kind `story` run in `workers/story.py` (`StoryRunner`, a subclass of the clip `Runner`, so claiming, checkpoints, recovery, budgets and delivery are shared).
+`workers/studio.py` adds what an invented video needs before that: script, voice, pictures.
+
+| Module | Responsibility |
+|---|---|
+| `agent/creator.py` | Script: draft, local checks, strict second reading, rewrite; remembers told stories |
+| `agent/autopilot.py` | Starting autonomous videos, several at once, daily schedule |
+| `agent/story.py`, `story_service.py` | Claude prompts for footage and review; creating, editing and listing stories |
+| `tools/voice.py`, `aligner.py`, `narration.py` | Narrator voices, word timing, pause tightening |
+| `tools/visuals.py` | fal.ai, Pexels and the footage library |
+| `tools/footage.py`, `timeline.py` | Usable moments; cuts, matching, camera moves |
+| `tools/sound.py`, `story_captions.py`, `story_render.py` | Music, effects, mixing; captions; ffmpeg render |
+| `tools/story_quality.py` | Measurements and the ten marks |
+
 ## Decisions worth knowing
 
 - **PostgreSQL is the truth, Redis is a doorbell.** A job is claimed by an atomic `queued → running` update, so duplicate queue messages do
