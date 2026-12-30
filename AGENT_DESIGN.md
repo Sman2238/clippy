@@ -1,6 +1,6 @@
 # Agent design
 
-Claude is used where judgment is needed and nowhere else. Default model `claude-opus-5-6` (`CLAUDE_MODEL`).
+Claude is used where judgment is needed and nowhere else. Default model `claude-haiku-5-5` (`CLAUDE_MODEL`), the cheapest; `CLAUDE_WRITER_MODEL` can give scripts a stronger one.
 
 | Call | Input | Output | Effort |
 |---|---|---|---|

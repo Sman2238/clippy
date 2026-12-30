@@ -56,6 +56,7 @@ def media(game_files, monkeypatch):
 
 
 def test_from_one_sentence_to_a_finished_video(gameplay, fakes):
+    get_settings().kling_api_key, get_settings().visual_budget_usd = SecretStr("kling-key-123456"), 5  # ready, but not needed
     get_settings().qc_retranscribe = True
     j = run(autopilot.create(O, "telegram", "42", genre="roblox", topic="a Christmas story", seconds=15)[0])
     c, sp = j.clips[0], spec(j)
@@ -65,6 +66,7 @@ def test_from_one_sentence_to_a_finished_video(gameplay, fakes):
     card = c.quality["scorecard"]
     assert card["passed"] and set(card["marks"]) >= {"story", "hook", "narration", "audio_mix", "overall"}, c.quality
     assert sp.style.music == "mood:mysterious" and sp.cues and sp.tale.origins == {"library": 2} and sp.style.caption_words == 3
+    assert not fakes.kling_orders  # enough free footage: nothing is bought
     said = " ".join(w.text for w in sp.words)
     assert said == " ".join(x.text for x in sp.tale.sentences)
     text = last_message()

@@ -79,7 +79,7 @@ class CreateVideoArgs(Args):
     topic: str | None = Field(None, description="What it should be about, in the user's words; unset = invent freely")
     seconds: int | None = Field(None, ge=10, le=180, description="Length; default 45")
     count: int = Field(1, ge=1, le=autopilot.MAX_AT_ONCE, description="How many different videos")
-    visuals: list[Origin] | None = Field(None, description="Only if the user asks for a particular source: generated (AI clips), library (own gameplay), stock (licensed)")
+    visuals: list[Origin] | None = Field(None, description="Only if the user asks for a particular source: generated (AI clips, also when they say Kling), library (own gameplay), stock (licensed)")
     settings: StorySettings | None = None
 
 

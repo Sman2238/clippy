@@ -181,6 +181,7 @@ def test_the_key_is_only_sent_to_the_provider(fakes):
 
 def kling(budget=6.0, **kw):
     s = get_settings()
+    s.kling_resolution = "1080p"
     s.kling_api_key, s.visual_budget_usd = SecretStr("kling-key-123456"), budget
     for k, v in kw.items():
         setattr(s, k, v)
@@ -225,6 +226,16 @@ def test_kling_orders_wait_recover_and_explain(fakes, monkeypatch):
         fakes.kling_refusals = [(status, code)]
         with pytest.raises(visuals.VisualError, match=text):
             visuals.submit("x", 5, "job1-9")
+
+
+def test_the_default_setup_spends_nothing_but_a_little_claude(fakes):
+    s = get_settings()
+    assert s.visual_sources[-1] == "generated" and s.visual_budget_usd == 0 and s.tts_provider == "local" and s.kling_resolution == "720p"
+    write()
+    assert {r["model"] for r in fakes.claude_requests} == {"claude-haiku-5-5"} and "fallbacks" not in fakes.claude_requests[0]
+    s.claude_writer_model = "claude-sonnet-5-6"
+    write()
+    assert fakes.claude_requests[-1]["model"] == "claude-sonnet-5-6" and fakes.claude_requests[-1]["fallbacks"] == "default"
 
 
 def test_library_matching():

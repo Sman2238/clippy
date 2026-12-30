@@ -21,7 +21,8 @@ At 20 such jobs a month: roughly $20 in API usage. Built-in limits: `DAILY_BUDGE
 
 ## Autonomous 45-second video
 
-Estimated, not measured with real keys. The bot reports the real cost after each job.
+Estimated for `CLAUDE_MODEL=claude-opus-5-6`, not measured with real keys. The bot reports the real cost after each job.
+**The default `claude-haiku-5-5` costs a fortieth per token: about one to three cents per video, with nothing else to pay.**
 
 | Step | Cost |
 |---|---|

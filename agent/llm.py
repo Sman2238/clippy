@@ -17,7 +17,7 @@ from database.session import session_scope
 
 log = logging.getLogger(__name__)
 M = TypeVar("M", bound=BaseModel)
-# If a safety classifier declines a request, the API retries it on a suitable fallback model in the same call.
+# Haiku has no server-side fallback. For the others: if a safety classifier declines a request, the API retries it on a suitable fallback model in the same call.
 FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
 
@@ -83,7 +83,9 @@ class LLM:
     def _create(self, purpose: str, **kw) -> Any:
         self._check_budget()
         try:
-            r = _client().beta.messages.create(model=get_settings().claude_model, **FALLBACK, **kw)
+            s = get_settings()
+            model = s.claude_writer_model if purpose.startswith("script") and s.claude_writer_model else s.claude_model
+            r = _client().beta.messages.create(model=model, **({} if "haiku" in model else FALLBACK), **kw)
         except anthropic.AuthenticationError as e:
             raise LLMError("The Anthropic API key was rejected.") from e
         except anthropic.PermissionDeniedError as e:

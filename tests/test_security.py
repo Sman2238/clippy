@@ -156,6 +156,7 @@ def test_daily_and_job_budgets_stop_calls(fakes):
 
 
 def test_structured_output_retry_refusal_and_cost(fakes):
+    get_settings().claude_model = "claude-opus-5-6"
     good = [{"type": "text", "text": '{"ranking": []}'}]
     fakes.raw = [{"content": [], "stop": "schema_enforcement_failed"}, {"content": good}]
     assert LLM("o", "job1").structured("t", "s", "c", Ranking).ranking == []

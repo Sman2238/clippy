@@ -54,7 +54,8 @@ class Settings(BaseSettings):
     link_ttl_hours: int = 48
 
     # --- Claude
-    claude_model: str = "claude-opus-5-6"
+    claude_model: str = "claude-haiku-5-5"      # the cheapest; everything except scripts if a writer is set
+    claude_writer_model: str | None = None      # a stronger model only for writing and judging scripts
     claude_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     claude_review_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     daily_budget_usd: float = 10.0
@@ -82,11 +83,11 @@ class Settings(BaseSettings):
     story_auto_start: bool = True  # narration arriving while unused gameplay is waiting starts a story right away
 
     # --- autonomous videos: where pictures come from, in this order. Sources without a key or budget are skipped.
-    visual_sources: CsvStrs = ["generated", "library", "stock"]
+    visual_sources: CsvStrs = ["library", "stock", "generated"]  # free ones first
     kling_api_key: SecretStr | None = None      # from Kling's developer platform; preferred over fal.ai when both are set
     kling_base_url: str = "https://api-singapore.klingai.com"
     kling_model: Literal["kling-3.0", "kling-3.0-turbo", "kling-4.0", "kling-4.0-flash"] = "kling-3.0"
-    kling_resolution: Literal["720p", "1080p"] = "1080p"
+    kling_resolution: Literal["720p", "1080p"] = "720p"
     fal_key: SecretStr | None = None
     fal_base_url: str = "https://queue.fal.run"
     video_model: str | None = None              # a text-to-video model on fal.ai, e.g. xai/grok-imagine-video/text-to-video

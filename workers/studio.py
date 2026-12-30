@@ -153,7 +153,7 @@ class Studio:
         made_for: dict[int, list[str]] = {}
         got, origins = 0.0, {}
         for origin in order:
-            if got >= seconds * (0.95 if origin == "stock" else 1.15) or (origin != order[0] and got >= seconds * 0.7 and origin == "stock"):
+            if got >= seconds * (0.95 if origin == "stock" else 1.15) or (origin != order[0] and got >= seconds * 0.7 and origin in ("stock", "generated")):
                 break
             if origin in why:
                 continue
@@ -265,8 +265,9 @@ class Studio:
                     s.execute(update(Video).where(Video.id == v.id, Video.card.is_(None)).values(card={"folder": folder}))
         with session_scope() as s:
             all_ = list(s.scalars(select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("stock:%"))))
+        ordered = {o.get("video") for o in self.state.get("orders", {}).values()}  # made for this very video: not library footage
         used = self._usage()
-        ranked = sorted(((f, -used.get(v.id, 0), v.created_at, v) for v in all_ if Path(v.path).exists() and (f := visuals.fits(v.card, v.name, game))), key=lambda x: x[:3], reverse=True)
+        ranked = sorted(((f, -used.get(v.id, 0), v.created_at, v) for v in all_ if v.id not in ordered and Path(v.path).exists() and (f := visuals.fits(v.card, v.name, game))), key=lambda x: x[:3], reverse=True)
         out, total = [], 0.0
         report = self.progress("visuals", "searching your footage library")
         for i, (_, _, _, v) in enumerate(ranked[:MAX_STUDIED]):

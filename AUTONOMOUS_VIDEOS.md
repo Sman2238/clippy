@@ -16,6 +16,19 @@
 Genres: `roblox`, `minecraft`, `scary`, `mystery`, `funny`, `facts`, `custom`. Length 10 to 180 seconds.
 Videos are only sent to your chat, never posted.
 
+## The cheapest setup
+
+This is the default. Only Claude costs anything, estimated at one to three cents per video with `claude-haiku-5-5`.
+
+| Part | Free choice |
+|---|---|
+| Voice | `TTS_PROVIDER=local` |
+| Pictures | your own recordings, then a free Pexels key |
+| Music, effects, captions, rendering | made on your server |
+| Kling, ElevenLabs | off until you set a key and, for Kling, a budget |
+
+If the stories feel weak, set `CLAUDE_WRITER_MODEL=claude-sonnet-5-6`: only the scripts then cost more, a few cents each.
+
 ## Where the pictures come from
 
 Tried in the order of `VISUAL_SOURCES`. **At least one must be ready.** Otherwise the agent says what is missing and makes no video.
@@ -37,13 +50,14 @@ The best-looking source: every sentence gets a shot made for it, as long as the 
 
 | Model | 45-second video at 720p | at 1080p |
 |---|---|---|
-| `kling-3.0` (default, 1080p) | about $4.50 | about $6 |
+| `kling-3.0` (default, 720p) | about $4.50 | about $6 |
 | `kling-3.0-turbo` | about $6 | about $7.50 |
 | `kling-4.0-flash` | about $5 | – |
 | `kling-4.0` | about $8.50 | about $12.50 |
 
 These include rounding each shot up to whole seconds. With a smaller budget the shots get shorter and are reused more. The cost also counts against
-`DAILY_BUDGET_USD` (10): raise it for more than one such video a day.
+`DAILY_BUDGET_USD` (10): raise it for more than two such videos a day.
+Kling is only used when your library and stock footage are not enough. To prefer it, put `generated` first in `VISUAL_SOURCES`, or ask for "Kling pictures".
 
 ## Script
 
