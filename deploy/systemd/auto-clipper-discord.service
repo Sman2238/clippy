@@ -1,0 +1,33 @@
+[Unit]
+Description=Auto Clipper: Discord bot (optional)
+Wants=network-online.target auto-clipper-postgres.service auto-clipper-redis.service
+After=network-online.target auto-clipper-postgres.service auto-clipper-redis.service
+StartLimitIntervalSec=0
+
+[Service]
+User=autoclipper
+WorkingDirectory=/opt/auto-clipper
+Environment=PYTHONUNBUFFERED=1 HOME=/var/lib/auto-clipper
+ExecStart=/opt/auto-clipper/.venv/bin/python -m bots.discord_bot
+Restart=always
+RestartSec=5
+ReadWritePaths=/opt/auto-clipper/storage /opt/auto-clipper/logs /opt/auto-clipper/models /var/lib/auto-clipper
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=300
+WatchdogSec=180
+TimeoutStopSec=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

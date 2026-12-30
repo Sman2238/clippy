@@ -1,0 +1,37 @@
+[Unit]
+Description=Auto Clipper: clip worker
+Wants=network-online.target auto-clipper-postgres.service auto-clipper-redis.service
+After=network-online.target auto-clipper-postgres.service auto-clipper-redis.service
+StartLimitIntervalSec=0
+
+[Service]
+User=autoclipper
+WorkingDirectory=/opt/auto-clipper
+Environment=PYTHONUNBUFFERED=1 HOME=/var/lib/auto-clipper
+ExecStart=/opt/auto-clipper/.venv/bin/python -m workers.start
+Restart=always
+RestartSec=5
+ReadWritePaths=/opt/auto-clipper/storage /opt/auto-clipper/logs /opt/auto-clipper/models /var/lib/auto-clipper
+# Finish or checkpoint quickly on stop; unfinished jobs resume on the next start.
+TimeoutStopSec=20
+# Be a polite neighbour to other applications on this server.
+Nice=10
+CPUWeight=40
+IOWeight=40
+MemoryHigh=70%
+MemoryMax=80%
+OOMScoreAdjust=300
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

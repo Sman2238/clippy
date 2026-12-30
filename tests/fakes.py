@@ -1,0 +1,143 @@
+"""Local HTTP servers that speak the Claude and Telegram wire formats, so the real SDKs run unmodified."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import threading
+import time
+
+from aiohttp import web
+
+
+class FakeServers:
+    def __init__(self) -> None:
+        self.reset()
+        ready = threading.Event()
+
+        def run() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            app = web.Application(client_max_size=2**28)
+            app.router.add_post("/claude/v1/messages", self.claude)
+            app.router.add_post("/bot{token}/{method}", self.telegram)
+            runner = web.AppRunner(app)
+            loop.run_until_complete(runner.setup())
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            loop.run_until_complete(site.start())
+            self.url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+            ready.set()
+            loop.run_forever()
+
+        threading.Thread(target=run, daemon=True).start()
+        ready.wait()
+
+    def reset(self) -> None:
+        self.claude_requests: list[dict] = []
+        self.chat_script: list[list[dict]] = []  # content blocks per turn
+        self.reviews: list[dict] = []
+        self.picks: list[dict] | None = None
+        self.raw: list[dict] = []  # complete override responses
+        self.updates: list[dict] = []
+        self.sent: list[tuple[str, dict]] = []
+        self.fail_methods: dict[str, int] = {}
+        self._mid = 100
+
+    # ---------------------------------------------------------------- Claude
+
+    async def claude(self, req: web.Request) -> web.Response:
+        body = await req.json()
+        self.claude_requests.append(body)
+        for bad in ("temperature", "top_p", "top_k", "tool_choice"):
+            if bad in body:
+                return web.json_response({"type": "error", "error": {"type": "invalid_request_error", "message": f"{bad} not supported"}}, status=400)
+        if self.raw:
+            return web.json_response(self._message(body, **self.raw.pop(0)))
+        fmt = body.get("output_config", {}).get("format")
+        if fmt:
+            data = getattr(self, "_" + fmt["schema"]["title"].lower())(body)
+            return web.json_response(self._message(body, [{"type": "text", "text": json.dumps(data)}]))
+        blocks = self.chat_script.pop(0) if self.chat_script else [{"type": "text", "text": "Okay."}]
+        blocks = [{"id": f"toolu_{time.time_ns()}", **b} if b["type"] == "tool_use" else b for b in blocks]
+        return web.json_response(self._message(body, blocks, "tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn"))
+
+    def _message(self, body, content, stop="end_turn") -> dict:
+        return {"id": f"msg_{time.time_ns()}", "type": "message", "role": "assistant", "model": body["model"], "content": content, "stop_reason": stop,
+                "stop_sequence": None, "usage": {"input_tokens": 1000, "output_tokens": 200, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}
+
+    @staticmethod
+    def _text(body) -> str:
+        c = body["messages"][-1]["content"]
+        return c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c)
+
+    def _picks(self, body) -> dict:
+        if self.picks is None:
+            base = dict(category="story", hook=8, standalone=8, payoff=8, interest=8, reason="strong")
+            self.picks = [dict(base, first_sentence=2, last_sentence=6, title="The $40k mistake"),
+                          dict(base, first_sentence=3, last_sentence=7, title="Same story again", hook=6),
+                          dict(base, first_sentence=7, last_sentence=11, title="Sell first, hire last", hook=7)]
+        return {"candidates": self.picks}
+
+    def _ranking(self, body) -> dict:
+        n = [int(x) for x in re.findall(r'<candidate number="(\d+)"', self._text(body))]
+        return {"ranking": [{"candidate": i, "score": 9 - i, "duplicate_of": None} for i in n]}
+
+    def _review(self, body) -> dict:
+        good = dict(hook=8, context=8, ending=8, framing=8, visual=8, problem="", new_first_sentence=None, new_last_sentence=None,
+                    new_framing=None, new_caption_position=None)
+        return good | (self.reviews.pop(0) if self.reviews else {})
+
+    # ---------------------------------------------------------------- Telegram
+
+    def push_message(self, text: str | None = None, user: int = 42, **extra) -> None:
+        self._mid += 1
+        who = {"id": user, "is_bot": False, "first_name": "T"}
+        self.updates.append({"update_id": self._mid, "message": {"message_id": self._mid, "date": int(time.time()), "from": who,
+                                                                 "chat": {"id": user, "type": "private"}, **({"text": text} if text else {}), **extra}})
+
+    def push_button(self, data: str, message: dict, user: int = 42) -> None:
+        self._mid += 1
+        self.updates.append({"update_id": self._mid, "callback_query": {"id": "1", "from": {"id": user, "is_bot": False, "first_name": "T"},
+                                                                        "chat_instance": "1", "data": data, "message": message}})
+
+    async def telegram(self, req: web.Request) -> web.Response:
+        method = req.match_info["method"]
+        form = {}
+        if req.content_type == "multipart/form-data":
+            async for part in await req.multipart():
+                form[part.name] = await part.read() if part.filename else await part.text()
+        else:
+            form = dict(await req.post())
+        if self.fail_methods.get(method, 0) > 0:
+            self.fail_methods[method] -= 1
+            return web.json_response({"ok": False, "error_code": 500, "description": "Internal"}, status=500)
+        if method == "getMe":
+            r = {"id": 1, "is_bot": True, "first_name": "Clip", "username": "clip_bot"}
+        elif method == "getUpdates":
+            offset = int(form.get("offset", 0))
+            for _ in range(10):
+                r = [u for u in self.updates if u["update_id"] >= offset]
+                if r:
+                    break
+                await asyncio.sleep(0.1)
+        elif method == "getFile":
+            r = {"file_id": form["file_id"], "file_unique_id": "u", "file_path": form["file_id"]}
+        elif method in ("sendMessage", "sendVideo", "editMessageText"):
+            self._mid += 1
+            r = {"message_id": int(form.get("message_id", self._mid)), "date": int(time.time()), "chat": {"id": int(form["chat_id"]), "type": "private"},
+                 "text": form.get("text", "")}
+            self.sent.append((method, form | {"_message": r}))
+        else:
+            r = True
+        return web.json_response({"ok": True, "result": r})
+
+    def texts(self, method: str = "sendMessage") -> list[str]:
+        return [f.get("text") or f.get("caption") or "" for m, f in self.sent if m == method]
+
+    def wait(self, cond, timeout: float = 60, what: str = ""):
+        end = time.time() + timeout
+        while time.time() < end:
+            if r := cond():
+                return r
+            time.sleep(0.2)
+        raise AssertionError(f"timed out waiting for {what}; sent={[(m, (f.get('text') or f.get('caption') or '')[:80]) for m, f in self.sent][-12:]}")
