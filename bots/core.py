@@ -21,7 +21,7 @@ from database.models import ACTIVE, Clip, Job, Notification
 from database.session import session_scope
 from tools import registry
 from tools.ffmpeg import MediaError
-from tools.story_specs import GENRES, StoryStyle
+from tools.story_specs import DEFAULT_SECONDS, GENRES, StoryStyle
 from tools.files import VIDEO_EXT, AccessDenied, list_media
 from tools.narration import AUDIO_EXT
 
@@ -49,7 +49,7 @@ HELP = """Send me a video, or tell me where it is, and say what you want. For ex
 
 “Analyze this podcast, find the 15 best moments, 30–60 seconds, vertical, animated captions and speaker tracking.”
 
-To let me do everything: “Make me a 45-second Roblox Christmas story”, “create five videos”, “make one video every day”.
+To let me do everything: “Make me a Roblox Christmas story”, “create five videos”, “make one video every day”.
 
 For your own gaming story: send gameplay videos, then a voice message, audio file or written script. I match the gameplay to the story, add word-by-word captions and send the video back.
 
@@ -134,7 +134,7 @@ def story_settings_text(owner: str) -> str:
 
 def create_command(owner: str, platform: str, chat_id: str, args: str) -> str:
     """/create [genre] [seconds] [xN] [topic]: works without the chat model (writing the story still needs Claude)."""
-    genre, seconds, count, topic = "custom", 45, 1, []
+    genre, seconds, count, topic = "custom", DEFAULT_SECONDS, 1, []
     for i, w in enumerate(args.split()):
         k = w.lower().rstrip("s,")
         if i < 4 and genre == "custom" and w.lower().rstrip(",") in GENRES:
@@ -146,7 +146,7 @@ def create_command(owner: str, platform: str, chat_id: str, args: str) -> str:
         else:
             topic.append(w)
     if args.strip() == "help":
-        return f"/create <genre> <seconds> <topic>, e.g. /create roblox 45 a Christmas story\nGenres: {', '.join(GENRES)}. Add x3 for three different videos."
+        return f"/create <genre> <seconds> <topic>, e.g. /create roblox 100 a Christmas story\nGenres: {', '.join(GENRES)}. Add x3 for three different videos."
     jobs = autopilot.create(owner, platform, chat_id, genre=genre, topic=" ".join(topic), seconds=seconds, count=count, instructions=f"/create {args}")
     return (f"On it: {len(jobs)} {genre} video{'s' if len(jobs) != 1 else ''}, about {seconds} seconds"
             + (f", about {' '.join(topic)}" if topic else "") + f". Job {', '.join(j.id for j in jobs)}")
@@ -160,12 +160,12 @@ def schedule_command(owner: str, platform: str, chat_id: str, args: str) -> str:
         return autopilot.describe(autopilot.pause(owner, True))
     if w and w[0].isdigit():
         genres = [x for part in w[1:] for x in part.lower().split(",") if x in GENRES]
-        seconds = next((int(k) for x in w[1:] if (k := x.lower().rstrip("s")).isdigit()), 45)
+        seconds = next((int(k) for x in w[1:] if (k := x.lower().rstrip("s")).isdigit()), DEFAULT_SECONDS)
         zone = next((x for x in w[1:] if "/" in x or x == "UTC"), "UTC")
         return "Daily videos are on. " + autopilot.describe(autopilot.schedule(owner, platform, chat_id, per_day=int(w[0]), genres=genres or ["custom"], seconds=seconds, timezone=zone))
     x = autopilot.current(owner)
     return ((autopilot.describe(x) if x else "There is no schedule.")
-            + "\n\n/schedule <per day> <genres> <seconds> <time zone>, e.g. /schedule 2 roblox,scary 45 Europe/Zurich\n/schedule off, /schedule on")
+            + "\n\n/schedule <per day> <genres> <seconds> <time zone>, e.g. /schedule 2 roblox,scary 100 Europe/Zurich\n/schedule off, /schedule on")
 
 
 def story_command(owner: str, platform: str, chat_id: str, args: str) -> str:

@@ -1,26 +1,26 @@
 # Autonomous videos
 
-"Make me a 45-second Roblox Christmas story." The agent writes it, speaks it, finds the pictures, edits, checks and sends the MP4 with title, description and hashtags.
+"Make me a Roblox Christmas story." The agent writes it, speaks it, finds the pictures, edits, checks and sends the MP4 with title, description and hashtags.
 
 ## Use
 
 | Say | Or without the chat model |
 |---|---|
-| Make a scary Minecraft story | `/create minecraft 45 a scary story` |
+| Make a scary Minecraft story | `/create minecraft 100 a scary story` |
 | Create five videos | `/create roblox x5` (at most 10) |
-| Make one video every day | `/schedule 1 roblox,scary 45 Europe/Zurich` |
+| Make one video every day | `/schedule 1 roblox,scary 100 Europe/Zurich` |
 | Stop the daily videos | `/schedule off` |
 | Bigger captions, faster cuts, another voice, more energetic voice | plain language |
 | Read sentence 3 again | plain language |
 | Make shot 4 again and show the castle | plain language |
 | Use my gameplay | plain language |
 
-Genres: `roblox`, `minecraft`, `scary`, `mystery`, `funny`, `facts`, `custom`. Length 10 to 180 seconds.
+Genres: `roblox`, `minecraft`, `scary`, `mystery`, `funny`, `facts`, `custom`. Length 10 to 180 seconds; without a length, about 110.
 Videos are only sent to your chat, never posted.
 
 ## The cheapest setup
 
-This is the default. Only Claude costs anything, estimated at one to three cents per video with `claude-haiku-5-5`.
+This is the default. Only Claude costs anything, estimated at two to five cents per video with `claude-haiku-5-5`.
 
 | Part | Free choice |
 |---|---|
@@ -37,7 +37,7 @@ Tried in the order of `VISUAL_SOURCES`. **At least one must be ready.** Otherwis
 
 | Source | Needs | Notes |
 |---|---|---|
-| `scenes` | Nothing: the installer sets it up | **Default.** Blocky 3D animation, one scene per sentence. Free |
+| `scenes` | Nothing: the installer sets it up | **Default.** Toy-like 3D animation, one scene per sentence. Free |
 | `generated` | `KLING_API_KEY` and `VISUAL_BUDGET_USD` above 0 (or `FAL_KEY`, `VIDEO_MODEL`, `VIDEO_USD_PER_SECOND`) | Paid, off by default. A restart does not pay twice |
 | `library` | Your recordings in `storage/library/<game>/`, or sent in the chat | Catalogued by game, environment, activity and look. Recently shown scenes are avoided |
 | `stock` | Free `PEXELS_API_KEY` | Credited in the description. Not used for Roblox, Minecraft or other named games unless you ask |
@@ -45,12 +45,13 @@ Tried in the order of `VISUAL_SOURCES`. **At least one must be ready.** Otherwis
 ### 3D scenes
 
 Claude describes a scene for every sentence: who, where, doing what, with which face, what is on the set, where the camera stands and what happens. It can only choose from
-fixed lists: 24 places, 17 kinds of figures with clothes and hats, 54 things, 27 actions, 8 faces, weather, light and events. Code checks the description, arranges the set,
-frames it so that nothing important is cut off, and films it at 720×1280. Signs, screens and letters can carry up to 24 characters.
+fixed lists: 32 places, 17 kinds of figures, 11 outfits, 7 hairstyles, 70 things, 32 actions, 11 faces, weather, light and events. Code checks the description, arranges the set,
+frames it so that nothing important is cut off, and films it at 720×1280. Signs, screens and letters can carry up to 24 characters, and a short text such as `-1` can float above a head.
+Faces blink, cry and talk. Backgrounds are slightly out of focus and lights glow, like in a film.
 
 - Every scene is a file of its own. After a crash or a change only the missing scenes are filmed.
 - A scene the quality check rejects is described and filmed again. "Make shot 4 again" does the same.
-- Filming took about one second per second of video on 4 cores with four browsers, four to five times longer with one. On a slow server set `SCENE_FPS=15`.
+- Filming 49 scenes, almost two minutes of story, took roughly six to eight minutes on 4 cores with four browsers; on fewer cores it takes several times longer. On a slow server set `SCENE_FPS=15`.
 - The style is original. It resembles block games but uses no brand, logo or existing character.
 - To use your recordings first, put `library` at the front of `VISUAL_SOURCES`, or ask for it.
 
@@ -65,18 +66,21 @@ The best-looking source: every sentence gets a shot made for it, as long as the 
 1. Create an API key on Kling's developer platform and add API balance. **Credits in the Kling app do not count for the API.**
 2. In `.env`: `KLING_API_KEY=…` and, for example, `VISUAL_BUDGET_USD=6`. Restart the services.
 
-| Model | 45-second video at 720p | at 1080p |
+| Model | 45 seconds at 720p | at 1080p |
 |---|---|---|
 | `kling-3.0` (default, 720p) | about $4.50 | about $6 |
 | `kling-3.0-turbo` | about $6 | about $7.50 |
 | `kling-4.0-flash` | about $5 | – |
 | `kling-4.0` | about $8.50 | about $12.50 |
 
-These include rounding each shot up to whole seconds. With a smaller budget the shots get shorter and are reused more. The cost also counts against
+These include rounding each shot up to whole seconds. **The default length is about 110 seconds, two and a half times as much**: ask for a length, or set the budget accordingly. With a smaller budget the shots get shorter and are reused more. The cost also counts against
 `DAILY_BUDGET_USD` (10): raise it for more than two such videos a day.
 Kling is only used when the sources before it cannot deliver. To prefer it, put `generated` first in `VISUAL_SOURCES`, or ask for "Kling pictures".
 
 ## Script
+
+Stories follow the form that works best for this kind of video: one strange rule of the world, short examples, a personal stake, a clue planted early, a turn that
+changes the meaning of what came before, and a quiet last line. Sentences are short, so the picture changes often.
 
 Claude writes to a word count that fits the voice. Code checks length, hook and similarity to earlier stories; a separate strict reading marks story and hook, and
 weak drafts are rewritten (`SCRIPT_REWRITES`). Stories are labelled as fiction. `facts` videos drop claims the second reading doubts, **but nothing is checked
@@ -85,6 +89,8 @@ against sources: verify before posting.**
 ## Voice, music, effects
 
 - Each sentence is its own recording with its own delivery. Unclear ones are recorded a second time; single ones can be replaced later.
+- Characters can speak their own lines. With the free local voice, men, women, old people, children and villains each sound different and their mouths move. With ElevenLabs or
+  OpenAI the one voice you chose speaks all lines.
 - The free local voice supports pace and pauses. ElevenLabs adds real emotional delivery: set `TTS_PROVIDER=elevenlabs`, `ELEVENLABS_API_KEY` and `TTS_VOICE`.
 - Music and effects are synthesised by the program, so there are no rights to clear. Files in `assets/music` can be chosen by name. A file in `assets/sfx` whose
   name starts with an effect (`whoosh`, `impact`, `riser`, `pop`, `ding`, `sting`, `heartbeat`, `glitch`) replaces it.

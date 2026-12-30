@@ -24,6 +24,9 @@ SR = 48000
 LOCAL_DIR = "kokoro-int8-en-v0_19"
 LEXICON = "lexicon-en-us.txt"
 GENRE_VOICES = {"scary": "george", "mystery": "michael", "facts": "sarah", "funny": "bella"}  # local voices; others use the default
+# Who speaks when a character talks: (local voice, pitch), the first one that is not the narrator's.
+CHARACTERS = {"man": (("michael", 1.0), ("adam", 0.96)), "woman": (("sarah", 1.0), ("emma", 1.04)), "old_man": (("lewis", 0.94), ("george", 0.9)), "old_woman": (("isabella", 0.93), ("emma", 0.9)),
+              "boy": (("sky", 1.36), ("nicole", 1.3)), "girl": (("bella", 1.24), ("sarah", 1.26)), "villain": (("george", 0.82), ("lewis", 0.8))}
 LOCAL_VOICES = {"bella": 1, "nicole": 2, "sarah": 3, "sky": 4, "adam": 5, "michael": 6, "emma": 7, "isabella": 8, "george": 9, "lewis": 10}
 OPENAI_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse")
 CHUNK = 3000  # characters per hosted request
@@ -80,12 +83,21 @@ def resolve(provider: str | None, voice: str | None) -> tuple[str, str]:
     return provider, voice
 
 
-def cache_key(text: str, provider: str, voice: str, speed: float, delivery: str = "neutral", energy: str = "normal", take: int = 0) -> str:
+def character(provider: str, narrator: str, speaker: str) -> tuple[str, float]:
+    """-> (voice, pitch) of a speaking part. Hosted voices are chosen by the user, so there the narrator speaks all parts."""
+    if provider != "local" or speaker not in CHARACTERS:
+        return narrator, 1.0
+    return next(x for x in CHARACTERS[speaker] if x[0] != narrator)
+
+
+def cache_key(text: str, provider: str, voice: str, speed: float, delivery: str = "neutral", energy: str = "normal", take: int = 0, pitch: float = 1.0) -> str:
     """The same words in the same voice are never generated (or paid for) twice."""
     model = model_name(provider)
     parts = [text, provider, model, voice, f"{speed:g}"]
     if (delivery, energy, take) != ("neutral", "normal", 0):
         parts += [delivery, energy, str(take)]
+    if pitch != 1:
+        parts.append(f"pitch {pitch:g}")
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
@@ -114,10 +126,10 @@ def direct(provider: str, delivery: str, energy: str, take: int) -> tuple[float,
 
 
 def synthesize(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress = None, cancelled: Check = None, *,
-               delivery: str = "neutral", energy: str = "normal", take: int = 0, before: str = "", after: str = "") -> None:
+               delivery: str = "neutral", energy: str = "normal", take: int = 0, before: str = "", after: str = "", pitch: float = 1.0) -> None:
     """Write a 48 kHz mono WAV. `before` and `after` are the neighbouring sentences, for providers that use them to keep the intonation connected."""
     tempo, gain, extra = direct(provider, delivery, energy, take) if (delivery, energy, take) != ("neutral", "normal", 0) else (1.0, 1.0, {})
-    speed = min(1.7, max(0.6, speed * tempo))
+    speed = min(1.7, max(0.6, speed * tempo / pitch))  # changing the pitch also changes the length
     if provider == "elevenlabs":
         extra |= ({"previous_text": before[-300:]} if before else {}) | ({"next_text": after[:300]} if after else {})
     if not re.search(r"\w", text):
@@ -127,8 +139,10 @@ def synthesize(text: str, out: Path, provider: str, voice: str, speed: float, pr
         _local(text, part, voice, speed, progress, cancelled)
     else:
         _hosted(text, part, provider, voice, speed, progress, cancelled, extra)
-    if gain != 1:
+    if gain != 1 or pitch != 1:
         x, rate = read_wav(part)
+        if pitch != 1:
+            x = np.interp(np.arange(0, len(x) - 1, pitch), np.arange(len(x)), x).astype(np.float32)
         write_wav(part, x * gain, rate)
     part.rename(out)
 

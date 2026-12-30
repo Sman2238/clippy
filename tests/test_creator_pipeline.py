@@ -65,7 +65,7 @@ def test_from_one_sentence_to_a_finished_video(gameplay, fakes):
     assert 11 < info.size_bytes * 8 / info.duration / 1e6 < 20.5
     card = c.quality["scorecard"]
     assert card["passed"] and set(card["marks"]) >= {"story", "hook", "narration", "audio_mix", "overall"}, c.quality
-    assert sp.style.music == "mood:mysterious" and sp.cues and sp.tale.origins == {"library": 2} and sp.style.caption_words == 3
+    assert sp.style.music == "mood:mysterious" and sp.cues and sp.tale.origins == {"library": 2} and sp.style.caption_words == 1
     assert not fakes.kling_orders  # enough free footage: nothing is bought
     said = " ".join(w.text for w in sp.words)
     assert said == " ".join(x.text for x in sp.tale.sentences)

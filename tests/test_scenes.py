@@ -58,6 +58,20 @@ def test_a_careless_description_is_repaired():
     assert [t["kind"] for t in d["things"]] == ["chest", "mirror"] and d["event"] == {"kind": "open", "on": "thing:0"} and d["focus"] == "figure:0" and d["things"][1]["shows"]["name"] == "leo"
 
 
+def test_a_board_from_an_older_version_still_opens():
+    f, s = figure().model_dump(), scene(figures=[actor()]).model_dump()
+    for d, keys in ((f, ("skin", "outfit")), (s, ("crowd_face",)), (s["figures"][0], ("label",))):
+        for k in keys:
+            d.pop(k)
+    b = scenes.Board.model_validate({"cast": [f], "scenes": [s]})
+    assert (b.cast[0].outfit, b.scenes[0].crowd_face, b.scenes[0].figures[0].label) == ("shirt", "neutral", "")
+
+
+def test_labels_are_short_and_readers_get_a_book():
+    d = clean(scene(figures=[actor(action="read", label="a very long\nlabel indeed")]), [figure()], 3)
+    assert len(d["figures"][0]["label"]) <= 12 and "\n" not in d["figures"][0]["label"] and d["figures"][0]["holds"]["kind"] == "book"
+
+
 def test_only_listed_words_are_accepted():
     for bad in (dict(place="https://example.com"), dict(shot="<script>"), dict(figures=[{"name": "x"}])):
         with pytest.raises(ValidationError):
@@ -94,6 +108,14 @@ def test_every_sentence_gets_a_scene(fakes):
     assert [x.place for x in d.scenes] == ["farm"] * 3 and d.scenes[1].shot == "close"
 
 
+def test_a_big_cast_is_kept(fakes, monkeypatch):
+    people = [figure(f"person {i}") for i in range(12)]
+    board = {"cast": [p.model_dump() for p in people], "scenes": [scene(number=i + 1, figures=[actor(p.name)], focus=p.name).model_dump() for i, p in enumerate(people)]}
+    monkeypatch.setattr(fakes, "_board", lambda body: board)
+    b = director.direct(LLM(O), tale(12))
+    assert all(len(clean(x, b.cast, 3)["figures"]) == 1 for x in b.scenes)
+
+
 # ---------------------------------------------------------------- renderer
 
 def look(jpeg):
@@ -105,16 +127,17 @@ def look(jpeg):
 def test_every_word_of_the_vocabulary_can_be_drawn(part):
     """Each place, figure, thing, action, face, hat, shot, move and event at least once, without an error and with something to see."""
     lists = [scenes.Place, scenes.Kind, scenes.Action, scenes.Face, scenes.Hat, scenes.Extra, scenes.Color, scenes.Where, scenes.Facing, scenes.Item, scenes.Time, scenes.Light, scenes.Weather, scenes.Shot,
-             scenes.Move, scenes.Happens, scenes.Hair, scenes.HairColor, scenes.Size]
+             scenes.Move, scenes.Happens, scenes.Hair, scenes.HairColor, scenes.Size, scenes.Skin, scenes.Outfit]
     n = max(len(get_args(x)) for x in lists)
     with Stage() as s:
         for i in range(part, n, 3):
             pick = lambda x, i=i: get_args(x)[i % len(get_args(x))]  # noqa: E731
-            hero = figure(kind=pick(scenes.Kind), color=pick(scenes.Color), hat=pick(scenes.Hat), extra=pick(scenes.Extra), hair=pick(scenes.Hair), hair_color=pick(scenes.HairColor), size=pick(scenes.Size))
+            hero = figure(kind=pick(scenes.Kind), color=pick(scenes.Color), hat=pick(scenes.Hat), extra=pick(scenes.Extra), hair=pick(scenes.Hair), hair_color=pick(scenes.HairColor), size=pick(scenes.Size), skin=pick(scenes.Skin),
+                          outfit=pick(scenes.Outfit))
             item = pick(scenes.Item)
             d = clean(scene(number=i, place=pick(scenes.Place), time=pick(scenes.Time), light=pick(scenes.Light), weather=pick(scenes.Weather), shot=pick(scenes.Shot), move=pick(scenes.Move),
-                            happens=pick(scenes.Happens), happens_to="leo", focus="leo" if i % 2 else item, crowd="mia" if i % 5 == 0 else "", crowd_size=6,
-                            figures=[actor(action=pick(scenes.Action), face=pick(scenes.Face), where=pick(scenes.Where), facing=pick(scenes.Facing), holds=sorted(scenes.PORTABLE)[i % len(scenes.PORTABLE)], talks=True),
+                            happens=pick(scenes.Happens), happens_to="leo", focus="leo" if i % 2 else item, crowd="mia" if i % 5 == 0 else "", crowd_size=6, crowd_face=pick(scenes.Face),
+                            figures=[actor(action=pick(scenes.Action), face=pick(scenes.Face), where=pick(scenes.Where), facing=pick(scenes.Facing), holds=sorted(scenes.PORTABLE)[i % len(scenes.PORTABLE)], talks=True, label=f"-{i}"),
                                      actor("mia", where="right")],
                             things=[thing(item, words="Hello you", shows="mia", glow=True, where="left")]), [hero, figure("mia", color="yellow")], 3)
             a, b = (look(x) for x in s.frames(d, [0.2, 1.9]))
@@ -132,6 +155,16 @@ def test_the_focus_is_in_the_picture():
                 p = look(next(s.frames(clean(scene(number=i, things=[thing("ball", color="red", where=where, glow=True)], focus="ball", shot=shot), [], 2), [1])))
                 y, x = np.nonzero((p[..., 0] > 120) & (p[..., 0] > 2 * p[..., 1]))
                 assert len(x) > 1500 and 150 < x.mean() < 570 and 300 < y.mean() < 760 and x.min() > 0 and x.max() < 719, (where, shot, len(x))
+
+
+@film
+def test_a_label_and_a_hug_are_visible():
+    with Stage() as s:
+        def shot(**k):
+            return look(next(s.frames(clean(scene(place="living_room", focus="leo", figures=[actor(where="left", **k), actor("mia", where="right")]), [figure(), figure("mia", color="yellow")], 2), [1.5])))
+        plain, label, hug = shot(), shot(label="YEAR 5"), shot(action="hug")
+        red = lambda p: int(((p[:640, :, 0] > 190) & (p[:640, :, 1] < 70) & (p[:640, :, 2] < 80)).sum())  # noqa: E731
+        assert red(label) > red(plain) + 500 and np.abs(hug - plain).mean() > 4 and not s.errors
 
 
 @film
@@ -256,6 +289,7 @@ def test_a_renderer_that_fails_leaves_the_story_to_other_sources(animated, fakes
     def broken(self):
         raise scenes.SceneError("The 3D renderer could not start: no library")
     monkeypatch.setattr(Stage, "__enter__", broken)
+    fakes.boards = 4  # scenes no other test has filmed, or the finished files would be used
     _, sp = run(autopilot.create(O, "telegram", "42", genre="roblox", seconds=10)[0])
     assert sp.tale.origins == {"library": 2} and not sp.tale.board and not sp.tale.spots and {s.video for s in sp.shots} <= {v.id for v in gameplay}
 

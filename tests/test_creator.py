@@ -48,7 +48,7 @@ def test_script_has_the_right_length_and_direction(fakes):
 
 
 def test_weak_or_wrong_scripts_are_rewritten(fakes):
-    fakes.drafts = [{"sentences": [dict(text="Too short.", show="", search="", beat="setup", delivery="neutral", sound=None)] * 3}]
+    fakes.drafts = [{"sentences": [dict(text="Too short.", show="", search="", beat="setup", delivery="neutral", speaker="narrator", sound=None)] * 3}]
     fakes.verdicts = [dict(story=5, hook=4, advice="Start with the dragon.")]
     t = write()
     asked = [r["messages"][0]["content"] for r in fakes.claude_requests if r["output_config"]["format"]["schema"]["title"] == "Draft"]
@@ -332,7 +332,7 @@ def test_commands_without_the_chat_model(gameplay):
     text = core.command(O, "create", "scary 30s x2 an old elevator", "telegram", "42")
     assert "2 scary videos" in text and "about an old elevator" in text
     a, b = jobs()
-    assert a.plan["story"]["brief"]["seconds"] == 30 and a.id != b.id and a.plan["story"]["style"]["caption_words"] == 3
+    assert a.plan["story"]["brief"]["seconds"] == 30 and a.id != b.id and a.plan["story"]["style"]["caption_words"] == 1
     assert "30 s scary video: an old elevator" in core.status_text(a)
     assert "3 videos a day" in core.command(O, "schedule", "3 roblox,scary 40 Europe/Zurich", "telegram", "42") and autopilot.current(O).genres == ["roblox", "scary"]
     assert "paused" in core.command(O, "schedule", "off", "telegram", "42")
@@ -341,6 +341,15 @@ def test_commands_without_the_chat_model(gameplay):
 
 
 def test_saved_preferences_beat_the_built_in_look(gameplay):
-    memory.remember(O, "preference", "story.caption_words", "1")
+    memory.remember(O, "preference", "story.caption_words", "2")
     st = autopilot.style_for(O, "scary", {"shot_seconds": 0.8})
-    assert (st.caption_words, st.shot_seconds, st.voice_speed) == (1, 0.8, 1.0)
+    assert (st.caption_words, st.shot_seconds, st.voice_speed) == (2, 0.8, 1.0)
+
+
+def test_characters_speak_with_their_own_voice():
+    for who in voice.CHARACTERS:
+        for narrator in voice.LOCAL_VOICES:
+            name, pitch = voice.character("local", narrator, who)
+            assert name in voice.LOCAL_VOICES and name != narrator and 0.75 < pitch < 1.4
+    assert voice.character("local", "adam", "narrator") == ("adam", 1.0) and voice.character("elevenlabs", "abcdefgh1234", "girl") == ("abcdefgh1234", 1.0)
+    assert voice.cache_key("Hi.", "local", "bella", 1) != voice.cache_key("Hi.", "local", "bella", 1, pitch=1.2)

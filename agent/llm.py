@@ -95,11 +95,11 @@ class LLM:
         self._record(purpose, r)
         return r
 
-    def structured(self, purpose: str, system: str, content: list[dict] | str, schema: type[M], *, effort: str | None = None) -> M:
+    def structured(self, purpose: str, system: str, content: list[dict] | str, schema: type[M], *, effort: str | None = None, max_tokens: int = 16000) -> M:
         """Ask for output that conforms to `schema`. One resend if the reply doesn't validate."""
         problem = ""
         for _ in range(2):
-            r = self._create(purpose, max_tokens=16000, system=system, messages=[{"role": "user", "content": content}],
+            r = self._create(purpose, max_tokens=max_tokens, system=system, messages=[{"role": "user", "content": content}],
                              output_config={"effort": effort or get_settings().claude_effort,
                                             "format": {"type": "json_schema", "schema": anthropic.transform_schema(schema)}})
             if r.stop_reason == "refusal":

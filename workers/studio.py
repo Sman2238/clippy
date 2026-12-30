@@ -23,6 +23,7 @@ from workers.filming import Filming
 
 log = logging.getLogger(__name__)
 GAP = {"reveal": 0.42, "twist": 0.45, "punchline": 0.4}  # a breath before the sentence that matters; other sentences follow after 0.2 s
+TAIL = 0.8  # the last picture stays for a moment after the last word
 MAX_STUDIED = 10
 STYLE = {"roblox": "original toy-like blocky 3D game world, smooth plastic characters", "minecraft": "original voxel world made of cubes, soft light"}
 
@@ -101,22 +102,23 @@ class Studio(Filming):
             parts += [np.zeros(int(GAP.get(x.beat, 0.2) * RATE), np.float32)] if parts else []
             parts.append(a)
             report((i + 1) / len(tale.sentences))
-        whole = hashlib.sha256(json.dumps([keys, [x.beat for x in tale.sentences]]).encode()).hexdigest()
+        whole = hashlib.sha256(json.dumps([keys, [x.beat for x in tale.sentences], TAIL]).encode()).hexdigest()
         with session_scope() as s:
             n = s.scalar(select(Narration).where(Narration.owner == self.job.owner, Narration.tts_key == whole))
         if n and Path(n.path).exists():
             return n
         out = get_settings().voices / f"{whole[:32]}.wav"
-        write_wav(out, np.concatenate(parts), RATE)
+        write_wav(out, np.concatenate([*parts, np.zeros(int(TAIL * RATE), np.float32)]), RATE)
         return story_service.register_narration(self.job.owner, out, f"{name} voice", "generated", " ".join(x.text for x in tale.sentences), (whole, provider, name))
 
     def _sentence(self, tale: Tale, i: int, provider: str, name: str, folder: Path) -> tuple[Path, str]:
         """The recording of one sentence. If a second listen cannot make out the words, it is recorded once more and the clearer take wins."""
         st, x, all_ = self.plan.style, tale.sentences[i], tale.sentences
         s = get_settings()
+        who, pitch = voice.character(provider, name, x.speaker)
 
         def take(n: int) -> tuple[Path, str]:
-            key = voice.cache_key(x.text, provider, name, st.voice_speed, x.delivery, st.voice_energy, n)
+            key = voice.cache_key(x.text, provider, who, st.voice_speed, x.delivery, st.voice_energy, n, pitch)
             path = folder / f"{key[:40]}.wav"
             if not path.exists():
                 self.guard()
@@ -124,8 +126,8 @@ class Studio(Filming):
                     cost = len(x.text) / 1000 * s.tts_usd_per_1k_chars
                     check_daily_budget(cost)
                     record_cost(self.job.owner, self.job.id, "voice", voice.model_name(provider), cost)
-                voice.synthesize(x.text, path, provider, name, st.voice_speed, None, self.cancelled, delivery=x.delivery, energy=st.voice_energy, take=n,
-                                 before=all_[i - 1].text if i else "", after=all_[i + 1].text if i + 1 < len(all_) else "")
+                voice.synthesize(x.text, path, provider, who, st.voice_speed, None, self.cancelled, delivery=x.delivery, energy=st.voice_energy, take=n,
+                                 before=all_[i - 1].text if i else "", after=all_[i + 1].text if i + 1 < len(all_) else "", pitch=pitch)
             return path, key
 
         def unclear(path: Path) -> float:

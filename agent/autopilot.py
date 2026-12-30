@@ -14,15 +14,15 @@ from config.settings import get_settings
 from database.models import ACTIVE, Job, Schedule, Video, new_id
 from database.session import session_scope
 from tools import visuals, voice
-from tools.story_specs import GENRES, Brief, StoryPlan, StoryStyle
+from tools.story_specs import DEFAULT_SECONDS, GENRES, Brief, StoryPlan, StoryStyle
 
 log = logging.getLogger(__name__)
 MAX_AT_ONCE = 10
 LATE = timedelta(hours=3)  # a slot missed by more than this (server was off) is skipped, not caught up
 # Defaults for videos the agent invents, below anything the user asked for or saved.
-LOOK = {"caption_words": 3, "caption_highlight": "#FFE234", "caption_size": 96}
+LOOK = {"caption_words": 1, "caption_size": 108}
 GENRE_STYLE = {"scary": {"shot_seconds": 1.5, "voice_speed": 1.0}, "mystery": {"shot_seconds": 1.3, "voice_speed": 1.05}, "facts": {"shot_seconds": 1.5},
-               "funny": {"shot_seconds": 1.1}, "custom": {"shot_seconds": 1.3}, "roblox": {"shot_seconds": 1.1}, "minecraft": {"shot_seconds": 1.1}}
+               "funny": {"shot_seconds": 1.1}, "custom": {"shot_seconds": 1.5}, "roblox": {"shot_seconds": 1.1}, "minecraft": {"shot_seconds": 1.1}}
 
 
 def pictures_possible(owner: str, brief: Brief) -> str | None:
@@ -51,7 +51,7 @@ def style_for(owner: str, genre: str, changes: dict[str, Any]) -> StoryStyle:
     return story_service.style_for(owner, LOOK | GENRE_STYLE[genre] | memory.story_preferences(owner) | {k: v for k, v in changes.items() if v is not None})
 
 
-def create(owner: str, platform: str, chat_id: str, *, genre: str = "custom", topic: str = "", seconds: int = 45, count: int = 1, visual_sources: list[str] | None = None,
+def create(owner: str, platform: str, chat_id: str, *, genre: str = "custom", topic: str = "", seconds: int = DEFAULT_SECONDS, count: int = 1, visual_sources: list[str] | None = None,
            changes: dict[str, Any] | None = None, instructions: str = "") -> list[Job]:
     s = get_settings()
     if not s.anthropic_api_key:
@@ -76,7 +76,7 @@ def create(owner: str, platform: str, chat_id: str, *, genre: str = "custom", to
 
 # ---------------------------------------------------------------- schedule
 
-def schedule(owner: str, platform: str, chat_id: str, *, per_day: int, genres: list[str], seconds: int = 45, topic: str = "", first_hour: int = 9, last_hour: int = 20,
+def schedule(owner: str, platform: str, chat_id: str, *, per_day: int, genres: list[str], seconds: int = DEFAULT_SECONDS, topic: str = "", first_hour: int = 9, last_hour: int = 20,
              timezone: str = "UTC") -> Schedule:
     """Replaces the owner's current schedule."""
     if not 1 <= per_day <= MAX_AT_ONCE:

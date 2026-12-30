@@ -80,15 +80,16 @@ def master(mix: Path, out: Path, cancelled: Check = None, limit: bool = False) -
     if silent:  # amplifying silence only produces noise
         run(["-v", "error", "-i", str(mix), "-c:a", "pcm_s16le", str(out)], cancelled=cancelled)
         return out
-    if limit and float(m["input_tp"]) - float(m["input_i"]) > 11.5:
+    top = -2.2 if limit else -1.5  # AAC can add more than 1 dB to a single peak
+    if limit and float(m["input_tp"]) - float(m["input_i"]) > 10.8:
         tamed = mix.with_suffix(".limited.wav")
-        ceiling = min(1.0, max(0.0625, 10 ** ((float(m["input_i"]) + 11) / 20)))
+        ceiling = min(1.0, max(0.0625, 10 ** ((float(m["input_i"]) + 10.3) / 20)))
         run(["-v", "error", "-i", str(mix), "-af", f"aresample=192000,alimiter=limit={ceiling:.4f}:attack=3:release=70:level=false,aresample=48000", "-c:a", "pcm_f32le", str(tamed)],
             cancelled=cancelled)
         tamed.replace(mix)
         m = measure_loudness(mix, cancelled)
     run(["-v", "error", "-i", str(mix), "-af",
-         f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+         f"loudnorm=I={TARGET_LUFS}:TP={top}:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
          f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample=48000",
          "-c:a", "pcm_s16le", str(out)], cancelled=cancelled)
     mix.unlink()

@@ -19,22 +19,22 @@ About $0.50 with `CLAUDE_MODEL=claude-sonnet-5-6`. Setting `QC_VISION=false` sav
 
 At 20 such jobs a month: roughly $20 in API usage. Built-in limits: `DAILY_BUDGET_USD=10`, `JOB_BUDGET_USD=3`.
 
-## Autonomous 45-second video
+## Autonomous video of about 110 seconds
 
 Estimated for `CLAUDE_MODEL=claude-opus-5-6`, not measured with real keys. The bot reports the real cost after each job.
-**The default `claude-haiku-5-5` costs a fortieth per token: about one to three cents per video, with nothing else to pay.**
+**The default `claude-haiku-5-5` costs a fortieth per token: about two to five cents per video, with nothing else to pay.**
 
 | Step | Cost |
 |---|---|
-| Script and critical second reading, 1-4 rounds | $0.05-0.30 |
+| Script and critical second reading, 1-4 rounds | $0.10-0.60 |
 | Looking at new footage (once per recording), matching, review | $0.10-0.40 |
-| Describing the 3D scenes, about 20 per minute | $0.10-0.25 |
+| Describing the 3D scenes, about 20 per minute | $0.25-0.60 |
 | Filming the 3D scenes; local voice, music, effects, rendering | free |
-| Optional ElevenLabs voice, about 700 characters | about $0.21 at the assumed $0.30 per 1000 characters |
-| Optional Kling clips (`kling-3.0`) | about $4.50 at 720p, $6 at 1080p, at most `VISUAL_BUDGET_USD` per video |
+| Optional ElevenLabs voice, about 1700 characters | about $0.51 at the assumed $0.30 per 1000 characters |
+| Optional Kling clips (`kling-3.0`) | about $11 at 720p, $15 at 1080p, at most `VISUAL_BUDGET_USD` per video |
 
-All of it counts against `DAILY_BUDGET_USD`. One video a day is roughly $5-20 a month without generated clips.
-On 4 CPU cores a 32-second video with 3D scenes took about 4 minutes in testing, of which filming was 38 seconds.
+All of it counts against `DAILY_BUDGET_USD`. One video a day is roughly $12-50 a month without generated clips.
+On 4 CPU cores, videos of 113 to 149 seconds with 3D scenes took 13 to 18 minutes each in testing, including a second listen to every sentence and the quality check.
 
 ## Time, on 4 CPU cores without a GPU
 

@@ -136,7 +136,7 @@ class FakeServers:
         beats = ["setup", "build", "reveal", "build", "twist", "punchline"]
         out = dict(premise=" ".join(lines[1:3]), title=f"Story number {self.written}", description="A server nobody should have joined.", hashtags=["roblox", "#story", "gaming"], fictional="Factual" not in self._text(body)
                    and "true facts" not in self._text(body), mood="mysterious", look="snowy night, soft light",
-                   sentences=[dict(text=x, show=f"scene for sentence {i + 1}", search=f"snow {i}", beat=beats[min(i, 5)], delivery="tense" if i == 2 else "neutral",
+                   sentences=[dict(text=x, show=f"scene for sentence {i + 1}", search=f"snow {i}", beat=beats[min(i, 5)], delivery="tense" if i == 2 else "neutral", speaker="man" if i == 3 else "narrator",
                                    sound={0: "whoosh", 1: "pop", 4: "impact"}.get(i)) for i, x in enumerate(lines)])
         return out | (self.drafts.pop(0) if self.drafts else {})
 
@@ -144,12 +144,12 @@ class FakeServers:
         """Scenes for exactly the sentences that were asked for. The second call and later ones choose another place."""
         self.boards += 1
         numbers = [int(x) for x in re.search(r"for sentences ([\d, ]+):", self._text(body))[1].split(",")]
-        look = dict(second="navy", hair="short", hair_color="brown", hat="none", hat_color="red", extra="none", size="normal")
-        actor = dict(name="leo", action="walk", face="scared", where="left", facing="right", holds=None, talks=False)
+        look = dict(second="navy", skin="tan", outfit="hoodie", hair="short", hair_color="brown", hat="none", hat_color="red", extra="none", size="normal")
+        actor = dict(name="leo", action="walk", face="scared", where="left", facing="right", holds=None, talks=False, label="-1")
         thing = dict(kind="door", color="red", where="right", words="Keep out", shows="", glow=False)
         return {"cast": [dict(look, name="Leo", kind="person", color="teal"), dict(look, name="zed", kind="zombie", color="purple")],
                 "scenes": [dict(number=n, place=("forest", "cave", "city", "farm", "castle", "beach", "kitchen")[(self.boards - 1 + n) % 7], time="night", light="natural", weather="none", figures=[actor], things=[thing], crowd="zed" if n == 2 else "",
-                                crowd_size=3, shot="medium", move="push_in", focus="leo", happens="none", happens_to="") for n in numbers] + self.extra_scenes}
+                                crowd_size=3, crowd_face="scared", shot="medium", move="push_in", focus="leo", happens="none", happens_to="") for n in numbers] + self.extra_scenes}
 
     def _verdict(self, body) -> dict:
         return dict(story=8, hook=9, doubtful=[], unsafe="", advice="none") | (self.verdicts.pop(0) if self.verdicts else {})

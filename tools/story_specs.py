@@ -11,12 +11,14 @@ HEX = r"^#[0-9A-Fa-f]{6}$"
 SIZE = (1080, 1920)
 MIN_SHOT = 0.5   # seconds; shorter reads as a flash, not a cut
 VoiceProvider = Literal["local", "elevenlabs", "openai"]
-Mood = Literal["tense", "scary", "mysterious", "epic", "funny", "happy", "calm"]
+Mood = Literal["tense", "scary", "mysterious", "epic", "funny", "happy", "calm", "emotional"]
 Effect = Literal["whoosh", "impact", "riser", "pop", "ding", "sting", "heartbeat", "glitch"]
 Beat = Literal["setup", "build", "reveal", "twist", "punchline", "calm"]
 Delivery = Literal["neutral", "excited", "tense", "whisper", "funny", "sad"]
 Genre = Literal["roblox", "minecraft", "scary", "mystery", "funny", "facts", "custom"]
 Origin = Literal["scenes", "generated", "library", "stock"]
+Speaker = Literal["narrator", "man", "woman", "old_man", "old_woman", "boy", "girl", "villain"]
+DEFAULT_SECONDS = 110  # of a video the agent invents
 MOODS, EFFECTS, GENRES = get_args(Mood), get_args(Effect), get_args(Genre)
 
 
@@ -40,7 +42,7 @@ class StoryStyle(BaseModel):
     fps: Literal[30, 60] = 30
     max_pause: float = Field(0.45, ge=0.1, le=5, description="Longer silences in the narration are shortened to this many seconds")
     game_volume: float = Field(0, ge=0, le=1, description="Loudness of the gameplay's own sound under the voice; 0 = off, 0.15 = faint")
-    music: str | None = Field(None, description="File name from list_assets, or an original track by mood: mood:tense, mood:scary, mood:mysterious, mood:epic, mood:funny, mood:happy, mood:calm")
+    music: str | None = Field(None, description="File name from list_assets, or an original track by mood: mood:tense, mood:scary, mood:mysterious, mood:epic, mood:funny, mood:happy, mood:calm, mood:emotional")
     music_volume: float = Field(0.12, ge=0, le=1, description="0 = no music")
     effects_volume: float = Field(0.5, ge=0, le=1, description="Sound effects on important moments; 0 = none")
     voice_provider: VoiceProvider | None = Field(None, description="Who speaks a written script; unset = the server's default")
@@ -57,7 +59,7 @@ class Brief(BaseModel):
     """What to invent. Everything else is up to the agent."""
     genre: Genre = "custom"
     topic: str = Field("", max_length=500)
-    seconds: int = Field(45, ge=10, le=180)
+    seconds: int = Field(DEFAULT_SECONDS, ge=10, le=180)
     visuals: list[Origin] | None = None  # None = every configured source, in the configured order
     nonce: str = ""                      # tells apart several videos asked for at once
 
@@ -75,6 +77,7 @@ class Sentence(BaseModel):
     beat: Beat = "build"
     delivery: Delivery = "neutral"
     sound: Effect | None = None
+    speaker: Speaker = "narrator"  # whose voice
     take: int = 0           # raised to have the sentence recorded again
 
 

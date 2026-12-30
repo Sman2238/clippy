@@ -11,9 +11,9 @@ import os
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Literal, get_args
+from typing import ClassVar, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from config.settings import get_settings
 from tools.ffmpeg import Cancelled, MediaError, encode_jpegs
@@ -26,7 +26,7 @@ class SceneError(MediaError):
 
 
 STAGE = Path(__file__).parent / "stage"
-VERSION = 1  # part of every file name: raise it when tools/stage changes how scenes look
+VERSION = 2  # part of every file name: raise it when tools/stage changes how scenes look
 SIZE = (720, 1280)
 MAX_FIGURES, MAX_THINGS, MAX_CROWD = 4, 5, 10
 HOST = "http://stage.invalid/"  # answered by us, never looked up
@@ -34,55 +34,75 @@ HOST = "http://stage.invalid/"  # answered by us, never looked up
 Kind = Literal["person", "zombie", "skeleton", "ghost", "robot", "alien", "shadow", "monster", "snowman", "chicken", "cat", "dog", "pig", "cow", "wolf", "dragon", "spider"]
 Color = Literal["red", "orange", "yellow", "green", "teal", "blue", "navy", "purple", "pink", "brown", "black", "gray", "white", "gold"]
 Hat = Literal["none", "cap", "beanie", "top_hat", "crown", "helmet", "witch_hat", "santa_hat", "hood", "headphones"]
-Extra = Literal["none", "glasses", "sunglasses", "beard", "cape", "backpack", "scarf", "tie"]
-Hair = Literal["short", "long", "none"]
-HairColor = Literal["black", "brown", "blond", "red", "white", "blue", "pink", "green"]
+Extra = Literal["none", "glasses", "sunglasses", "beard", "moustache", "cape", "backpack", "scarf", "tie"]
+Hair = Literal["short", "long", "spiky", "curly", "bun", "ponytail", "none"]
+HairColor = Literal["black", "brown", "blond", "red", "white", "gray", "blue", "pink", "green"]
+Skin = Literal["light", "tan", "brown", "dark"]
+Outfit = Literal["shirt", "striped", "sweater", "hoodie", "plaid", "suit", "dress", "overalls", "coat", "uniform", "pajamas"]
 Size = Literal["small", "normal", "big", "giant"]
 Place = Literal["forest", "snow", "beach", "underwater", "desert", "mountain", "village", "farm", "city", "graveyard", "cave", "castle", "hallway", "bedroom", "living_room", "kitchen", "classroom",
-                "laboratory", "elevator", "space", "game_world", "sky_island", "ship_deck", "void"]
+                "laboratory", "elevator", "space", "game_world", "sky_island", "ship_deck", "town", "town_square", "park",
+                "hospital", "bathroom", "stage", "chapel", "shop", "void"]
 Time = Literal["day", "sunset", "night", "dawn"]
 Light = Literal["natural", "warm", "cold", "spooky", "danger", "magic", "dark"]
-Weather = Literal["none", "snow", "rain", "fog", "leaves", "bubbles", "embers", "confetti", "sparkles"]
+Weather = Literal["none", "snow", "rain", "fog", "leaves", "bubbles", "embers", "confetti", "sparkles", "hearts", "notes", "petals", "fireworks"]
 Action = Literal["stand", "walk", "run", "sneak", "jump", "wave", "point", "reach", "show", "hold", "sit", "sleep", "hide", "look_around", "look_up", "look_down", "dance", "fall", "float", "fight", "work",
-                 "knock", "cry", "laugh", "cheer", "tremble", "creep"]
-Face = Literal["neutral", "happy", "sad", "scared", "angry", "surprised", "evil", "asleep"]
+                 "knock", "cry", "laugh", "cheer", "tremble", "creep", "hug", "clap", "nod", "kneel", "read"]
+Face = Literal["neutral", "happy", "sad", "scared", "angry", "surprised", "evil", "asleep", "laughing", "loving", "crying"]
 Where = Literal["left", "center", "right", "back_left", "back", "back_right", "far", "front_left", "front_right"]
 Facing = Literal["camera", "left", "right", "away", "other"]
 Item = Literal["door", "chest", "key", "diamond", "coin", "phone", "computer", "tv", "sign", "poster", "letter", "book", "present", "button", "lamp", "lantern", "table", "chair", "bed", "sofa", "tree", "pine",
                "christmas_tree", "campfire", "fireplace", "car", "clock", "trophy", "crown", "egg", "cake", "food", "sword", "portal", "gravestone", "box", "mirror", "window", "ship", "rocket", "ladder", "potion",
-               "ball", "fence", "house", "bomb", "skull", "footprints", "eyes", "cage", "pumpkin", "stairs", "lever", "camera"]
+               "ball", "fence", "house", "bomb", "skull", "footprints", "eyes", "cage", "pumpkin", "stairs", "lever", "camera", "fridge", "bathtub", "suitcase", "calendar", "microphone", "monument",
+               "bench", "flowers", "plant", "balloons", "hospital_bed", "blanket", "shelf", "bus_stop",
+               "bicycle", "bucket"]
 Shot = Literal["wide", "medium", "close", "extreme", "low", "high", "over_shoulder"]
 Move = Literal["push_in", "pull_back", "slide", "orbit", "rise", "shake", "still"]
 Happens = Literal["none", "open", "appear", "vanish", "grow", "approach", "turn_around", "shake", "explosion", "lightning", "lights_out", "flicker"]
-PORTABLE = {"key", "diamond", "coin", "phone", "letter", "book", "present", "lantern", "trophy", "crown", "egg", "cake", "food", "sword", "potion", "ball", "bomb", "skull", "pumpkin"}
-SPEAKS = {"sign", "poster", "letter", "book", "gravestone", "box", "door", "button", "computer", "tv", "phone"}  # can carry words
+PORTABLE = {"key", "diamond", "coin", "phone", "letter", "book", "present", "lantern", "trophy", "crown", "egg", "cake", "food", "sword", "potion", "ball", "bomb", "skull", "pumpkin", "flowers", "suitcase", "plant", "blanket"}
+SPEAKS = {"sign", "poster", "letter", "book", "gravestone", "box", "door", "button", "computer", "tv", "phone", "calendar", "monument", "suitcase", "shelf", "bus_stop"}  # can carry words
 SHOWS = {"computer", "tv", "phone", "mirror", "poster", "window"}  # can show a figure
-OPENS = {"door", "chest", "button", "lever", "rocket"}
+OPENS = {"door", "chest", "button", "lever", "rocket", "fridge"}
 BIG = {"car", "house", "ship", "rocket", "tree", "pine", "stairs"}
 
 
-class Figure(BaseModel):
+class _Filled(BaseModel):
+    """Stories made before a field existed can still be changed: `OLD` fills the gap. For Claude every field is required."""
+    OLD: ClassVar[dict] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill(cls, v):
+        return cls.OLD | v if isinstance(v, dict) else v
+
+
+class Figure(_Filled):
     """One character; looks the same in every scene."""
+    OLD = {"skin": "light", "outfit": "shirt"}
     name: str = Field(description="Short lowercase name used in the scenes, e.g. leo")
     kind: Kind = Field(description="shadow = a black figure with red eyes")
     color: Color = Field(description="Clothes, fur or body")
     second: Color = Field(description="Trousers, or the second fur colour")
+    skin: Skin
+    outfit: Outfit = Field(description="Only people wear it. uniform = doctor or nurse; dress also for a bride")
     hair: Hair
     hair_color: HairColor
     hat: Hat
     hat_color: Color = Field(description="Also the colour of cape, scarf, tie and backpack")
     extra: Extra
-    size: Size
+    size: Size = Field(description="small = a child")
 
 
-class Actor(BaseModel):
+class Actor(_Filled):
+    OLD = {"label": ""}
     name: str = Field(description="A name from the cast")
-    action: Action = Field(description="show = holds something up high; hold = holds something in front; creep = tilts its head slowly; work = types or crafts")
+    action: Action = Field(description="show = holds something up high; hold = holds something in front; creep = tilts its head slowly; work = types or crafts; hug = holds the other figure, or a thing if it is alone; read needs holds = book or letter")
     face: Face
     where: Where
     facing: Facing = Field(description="other = towards the other figure or thing")
     holds: Item | None = Field(description="A small thing in the hand, or null")
-    talks: bool
+    talks: bool = Field(description="Its mouth moves: true while this figure says the sentence")
+    label: str = Field(description="Up to 12 characters floating above its head, for a number or a change the story is about, e.g. -1 or YEAR 5; empty for none")
 
 
 class Thing(BaseModel):
@@ -94,7 +114,8 @@ class Thing(BaseModel):
     glow: bool
 
 
-class Scene(BaseModel):
+class Scene(_Filled):
+    OLD = {"crowd_face": "neutral"}
     number: int = Field(description="The sentence it belongs to")
     place: Place
     time: Time
@@ -104,6 +125,7 @@ class Scene(BaseModel):
     things: list[Thing] = Field(description="0 to 4 that matter in this scene")
     crowd: str = Field(description="Cast name of a crowd in the background, or empty")
     crowd_size: int = Field(description="0 to 10")
+    crowd_face: Face
     shot: Shot
     move: Move
     focus: str = Field(description="What the camera looks at: a figure's name or the kind of a thing in this scene")
@@ -137,6 +159,9 @@ def clean(scene: Scene, cast: list[Figure], seconds: float) -> dict:
         if a.action in ("hold", "show") and a.holds not in PORTABLE:
             act["action"] = "reach" if a.action == "hold" else "cheer"
         act["holds"] = {"kind": a.holds, "color": "gold" if a.holds in ("key", "coin", "crown") else "blue" if a.holds in ("diamond", "potion") else "red", "words": "", "glow": False} if a.holds in PORTABLE else None
+        act["label"] = _words(a.label)[:12]
+        if a.action == "read" and not act["holds"]:
+            act["holds"] = {"kind": "book", "color": "red", "words": "", "glow": False}
         where = a.where
         if where in taken:
             where = next((w for w in ("center", "left", "right", "back", "back_left", "back_right", "front_left", "front_right") if w not in taken), where)
@@ -184,7 +209,7 @@ def clean(scene: Scene, cast: list[Figure], seconds: float) -> dict:
         shot = "wide"
     crowd = by.get(scene.crowd.strip().lower())
     return {"place": scene.place, "time": scene.time, "mood": scene.light, "weather": scene.weather, "figures": figures, "things": things,
-            "crowd": crowd.model_dump() | {"count": max(2, min(MAX_CROWD, scene.crowd_size)), "action": "stand", "face": "neutral"} if crowd and scene.crowd_size > 0 else None,
+            "crowd": crowd.model_dump() | {"count": max(2, min(MAX_CROWD, scene.crowd_size)), "action": "stand", "face": scene.crowd_face} if crowd and scene.crowd_size > 0 else None,
             "shot": shot, "move": scene.move, "focus": focus, "event": {"kind": kind, "on": on}, "seconds": round(max(1.0, min(20.0, seconds)), 2), "seed": scene.number}
 
 

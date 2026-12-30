@@ -8,7 +8,7 @@ from pydantic import Field, create_model
 from agent import autopilot, story_service
 from tools import story_captions, voice
 from tools.registry import Args, Context, tool
-from tools.story_specs import GENRES, MOODS, NULLABLE, Genre, Origin, StoryStyle
+from tools.story_specs import DEFAULT_SECONDS, GENRES, MOODS, NULLABLE, Genre, Origin, StoryStyle
 
 _optional = {k: (f.annotation | None, Field(None, description=(f.description or "") + (" 'none' resets it" if k in NULLABLE else ""))) for k, f in StoryStyle.model_fields.items()}
 StorySettings = create_model("StorySettings", __base__=Args, __doc__="Leave everything the user did not mention unset.", **_optional)
@@ -77,17 +77,17 @@ def _list(ctx: Context, _: Args):
 class CreateVideoArgs(Args):
     genre: Genre = Field("custom", description="roblox, minecraft, scary, mystery (gaming mysteries), funny, facts (true facts, no fiction), custom (anything else)")
     topic: str | None = Field(None, description="What it should be about, in the user's words; unset = invent freely")
-    seconds: int | None = Field(None, ge=10, le=180, description="Length; default 45")
+    seconds: int | None = Field(None, ge=10, le=180, description=f"Length; default {DEFAULT_SECONDS}")
     count: int = Field(1, ge=1, le=autopilot.MAX_AT_ONCE, description="How many different videos")
     visuals: list[Origin] | None = Field(None, description="Only if the user asks for a particular source: scenes (3D animation made here, free, the default), generated (AI clips, also when they say Kling), library (own gameplay), stock (licensed)")
     settings: StorySettings | None = None
 
 
 @tool("create_video", "Fully autonomous: invent an original story, write and speak it, find or generate the pictures, edit, check and send the finished video. Use it when the user asks for a "
-      "video or story and gives neither narration nor script ('make me a 45-second Roblox Christmas story', 'create five videos'). For 'another one with a different voice' repeat the "
+      "video or story and gives neither narration nor script ('make me a Roblox Christmas story', 'create five videos'). For 'another one with a different voice' repeat the "
       "last genre and topic with that setting.", CreateVideoArgs)
 def _create_video(ctx: Context, a: CreateVideoArgs):
-    jobs = autopilot.create(ctx.owner, ctx.platform, ctx.chat_id, genre=a.genre, topic=a.topic or "", seconds=a.seconds or 45, count=a.count, visual_sources=a.visuals,
+    jobs = autopilot.create(ctx.owner, ctx.platform, ctx.chat_id, genre=a.genre, topic=a.topic or "", seconds=a.seconds or DEFAULT_SECONDS, count=a.count, visual_sources=a.visuals,
                             changes=_changes(a.settings) if a.settings else {}, instructions=ctx.message)
     return {"jobs": [j.id for j in jobs], "note": "started; progress and the finished video arrive by themselves", "settings": jobs[0].plan["story"]["style"]}
 

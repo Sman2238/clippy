@@ -44,7 +44,7 @@ Jobs of kind `story` run in `workers/story.py` (`StoryRunner`, a subclass of the
 | `agent/story.py`, `story_service.py` | Claude prompts for footage and review; creating, editing and listing stories |
 | `tools/voice.py`, `aligner.py`, `narration.py` | Narrator voices, word timing, pause tightening |
 | `agent/director.py`, `workers/filming.py` | 3D scenes: Claude's description of every sentence; filming, reuse and corrections |
-| `tools/scenes.py`, `tools/stage/` | The fixed vocabulary and its checks; the offline renderer (three.js in headless Chromium, software 3D) |
+| `tools/scenes.py`, `tools/stage/` | The fixed vocabulary and its checks; the offline renderer (three.js in headless Chromium, software 3D): `people.js` faces and clothes, `kit.js` things and movement, `stage.js` places and camera, `look.js` focus and glow |
 | `tools/visuals.py` | Kling, fal.ai, Pexels and the footage library |
 | `tools/footage.py`, `timeline.py` | Usable moments; cuts, matching, camera moves |
 | `tools/sound.py`, `story_captions.py`, `story_render.py` | Music, effects, mixing; captions; ffmpeg render |

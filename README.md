@@ -4,7 +4,7 @@ Talk to it in Telegram:
 
 - **Clips**: send a long video, say what you want, get finished short clips back.
 - **[Story videos](GAMING_STORY_MODE.md)**: send gameplay and a narration or script, get a captioned vertical video.
-- **[Autonomous videos](AUTONOMOUS_VIDEOS.md)**: "Make me a 45-second Roblox Christmas story." It writes, speaks, edits and checks it.
+- **[Autonomous videos](AUTONOMOUS_VIDEOS.md)**: "Make me a Roblox Christmas story." It writes, speaks, edits and checks it.
 
 Runs entirely on your own Linux server; the only
 paid service it needs is the Claude API.
