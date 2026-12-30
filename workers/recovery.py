@@ -5,7 +5,7 @@ import logging
 import socket
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 
 from agent.service import enqueue, notify, redis_client
 from config.settings import get_settings
@@ -37,6 +37,13 @@ def recover(startup: bool = False) -> list[str]:
     for job in lost:
         notify(job.platform, job.chat_id, f"Job {job.id} failed: {job.error}\nUse /retry {job.id} to continue from the last completed step.",
                dedupe_key=f"lost:{job.id}:{job.finished_at.isoformat()}")
+    if not startup:
+        from agent import autopilot
+
+        try:
+            autopilot.tick()
+        except Exception:
+            log.exception("the schedule could not be processed")  # must never stop recovery
     # Queued rows with an empty queue mean Redis lost the messages (or enqueueing failed). Duplicates are harmless: a job is claimed once.
     try:
         empty = redis_client().llen("clips") == 0

@@ -76,8 +76,24 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     openai_tts_model: str = "gpt-4o-mini-tts"
     openai_base_url: str = "https://api.openai.com"
+    tts_usd_per_1k_chars: float = Field(0.30, ge=0)  # estimate for hosted voices, counted against the daily budget; set it to your plan's rate
     max_narration_minutes: float = 10
+    story_bitrate_mbps: float = Field(14, ge=4, le=20)
     story_auto_start: bool = True  # narration arriving while unused gameplay is waiting starts a story right away
+
+    # --- autonomous videos: where pictures come from, in this order. Sources without a key or budget are skipped.
+    visual_sources: CsvStrs = ["generated", "library", "stock"]
+    fal_key: SecretStr | None = None
+    fal_base_url: str = "https://queue.fal.run"
+    video_model: str | None = None              # a text-to-video model on fal.ai, e.g. xai/grok-imagine-video/text-to-video
+    video_seconds: int = Field(6, ge=2, le=15)  # length of one generated clip; must be one the model offers
+    video_usd_per_second: float | None = None   # the model's price; without it nothing is generated
+    video_extra: dict = {}                      # more input fields as JSON, e.g. {"resolution": "720p"}
+    visual_budget_usd: float = Field(0, ge=0)   # most to spend on generated pictures per video; 0 = never generate
+    pexels_api_key: SecretStr | None = None
+    pexels_base_url: str = "https://api.pexels.com"
+    story_min_score: float = Field(8, ge=1, le=10)  # every quality category must reach this
+    script_rewrites: int = Field(3, ge=0, le=6)
 
     # --- limits
     worker_concurrency: int = 0  # 0 = derive from hardware
@@ -104,7 +120,7 @@ class Settings(BaseSettings):
     def _ints(cls, v):
         return [int(x) for x in v.split(",") if x.strip()] if isinstance(v, str) else v
 
-    @field_validator("allowed_media_dirs", "owner_links", mode="before")
+    @field_validator("allowed_media_dirs", "owner_links", "visual_sources", mode="before")
     @classmethod
     def _strs(cls, v):
         return [x.strip() for x in v.split(",") if x.strip()] if isinstance(v, str) else v
@@ -126,16 +142,26 @@ class Settings(BaseSettings):
         return self.storage_dir / "failed"
 
     @property
+    def library(self) -> Path:
+        """Gameplay you own, sorted into folders by game: library/minecraft/cave.mp4"""
+        return self.storage_dir / "library"
+
+    @property
+    def footage(self) -> Path:
+        """Pictures the agent generated or licensed."""
+        return self.storage_dir / "footage"
+
+    @property
     def voices(self) -> Path:
         """Generated narration. Recorded narration is an original and lives in uploads."""
         return self.storage_dir / "voices"
 
     @property
     def media_roots(self) -> list[Path]:
-        return [self.uploads, *(Path(p) for p in self.allowed_media_dirs)]
+        return [self.uploads, self.library, *(Path(p) for p in self.allowed_media_dirs)]
 
     def ensure_dirs(self) -> None:
-        for d in (self.uploads, self.processing, self.completed, self.failed, self.voices, self.logs_dir, self.models_dir):
+        for d in (self.uploads, self.processing, self.completed, self.failed, self.voices, self.library, self.footage, self.logs_dir, self.models_dir):
             d.mkdir(parents=True, exist_ok=True)
 
     def owner_key(self, platform: str, user_id: int | str) -> str:

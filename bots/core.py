@@ -14,14 +14,14 @@ from typing import Literal
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import selectinload
 
-from agent import brain, memory, service, story_service
+from agent import autopilot, brain, memory, service, story_service
 from agent.llm import LLMError
 from config.settings import get_settings
 from database.models import ACTIVE, Clip, Job, Notification
 from database.session import session_scope
 from tools import registry
 from tools.ffmpeg import MediaError
-from tools.story_specs import StoryStyle
+from tools.story_specs import GENRES, StoryStyle
 from tools.files import VIDEO_EXT, AccessDenied, list_media
 from tools.narration import AUDIO_EXT
 
@@ -35,7 +35,9 @@ COMMANDS = {
     "upload": "How to get videos to me",
     "jobs": "Recent jobs",
     "clips": "Finished clips",
-    "story": "Make a gaming story video",
+    "create": "Invent and make a video for me",
+    "story": "Make a video from my gameplay and narration",
+    "schedule": "Daily automatic videos",
     "settings": "Show or change defaults",
     "memory": "Show, add or delete what I remember",
     "cancel": "Stop a job",
@@ -47,7 +49,9 @@ HELP = """Send me a video, or tell me where it is, and say what you want. For ex
 
 “Analyze this podcast, find the 15 best moments, 30–60 seconds, vertical, animated captions and speaker tracking.”
 
-For a gaming story: send gameplay videos, then a voice message, audio file or written script. I match the gameplay to the story, add word-by-word captions and send the video back.
+To let me do everything: “Make me a 45-second Roblox Christmas story”, “create five videos”, “make one video every day”.
+
+For your own gaming story: send gameplay videos, then a voice message, audio file or written script. I match the gameplay to the story, add word-by-word captions and send the video back.
 
 Other things you can say:
 • “Make the story captions bigger” or “use faster cuts”
@@ -82,6 +86,9 @@ class Transport(ABC):
 # ---------------------------------------------------------------- commands and conversation
 
 def job_name(j: Job) -> str:
+    if j.kind == "story" and (j.plan["story"].get("brief") or {}):
+        b = j.plan["story"]["brief"]
+        return f"{b['seconds']} s {b['genre']} video" + (f": {b['topic'][:60]}" if b["topic"] else "")
     name = j.video.name if j.video else j.source_ref.rsplit("/", 1)[-1]
     return f"Gaming story from {name}" if j.kind == "story" else name
 
@@ -123,6 +130,42 @@ def story_settings_text(owner: str) -> str:
     st = story_service.style_for(owner, {}).model_dump()
     return ("Defaults for new gaming stories:\n" + "\n".join(f"story.{k} = {f'{v:g}' if isinstance(v, float) else v}" for k, v in st.items())
             + "\n\nChange one with /settings story.<name> <value>, e.g. /settings story.caption_size 130\nReset one with /settings story.<name> reset")
+
+
+def create_command(owner: str, platform: str, chat_id: str, args: str) -> str:
+    """/create [genre] [seconds] [xN] [topic]: works without the chat model (writing the story still needs Claude)."""
+    genre, seconds, count, topic = "custom", 45, 1, []
+    for i, w in enumerate(args.split()):
+        k = w.lower().rstrip("s,")
+        if i < 4 and genre == "custom" and w.lower().rstrip(",") in GENRES:
+            genre = w.lower().rstrip(",")
+        elif i < 4 and k.isdigit() and 10 <= int(k) <= 180:
+            seconds = int(k)
+        elif i < 4 and k[:1] == "x" and k[1:].isdigit():
+            count = int(k[1:])
+        else:
+            topic.append(w)
+    if args.strip() == "help":
+        return f"/create <genre> <seconds> <topic>, e.g. /create roblox 45 a Christmas story\nGenres: {', '.join(GENRES)}. Add x3 for three different videos."
+    jobs = autopilot.create(owner, platform, chat_id, genre=genre, topic=" ".join(topic), seconds=seconds, count=count, instructions=f"/create {args}")
+    return (f"On it: {len(jobs)} {genre} video{'s' if len(jobs) != 1 else ''}, about {seconds} seconds"
+            + (f", about {' '.join(topic)}" if topic else "") + f". Job {', '.join(j.id for j in jobs)}")
+
+
+def schedule_command(owner: str, platform: str, chat_id: str, args: str) -> str:
+    w = args.split()
+    if w[:1] in (["off"], ["pause"]):
+        return autopilot.describe(autopilot.pause(owner))
+    if w[:1] in (["on"], ["resume"]):
+        return autopilot.describe(autopilot.pause(owner, True))
+    if w and w[0].isdigit():
+        genres = [x for part in w[1:] for x in part.lower().split(",") if x in GENRES]
+        seconds = next((int(k) for x in w[1:] if (k := x.lower().rstrip("s")).isdigit()), 45)
+        zone = next((x for x in w[1:] if "/" in x or x == "UTC"), "UTC")
+        return "Daily videos are on. " + autopilot.describe(autopilot.schedule(owner, platform, chat_id, per_day=int(w[0]), genres=genres or ["custom"], seconds=seconds, timezone=zone))
+    x = autopilot.current(owner)
+    return ((autopilot.describe(x) if x else "There is no schedule.")
+            + "\n\n/schedule <per day> <genres> <seconds> <time zone>, e.g. /schedule 2 roblox,scary 45 Europe/Zurich\n/schedule off, /schedule on")
 
 
 def story_command(owner: str, platform: str, chat_id: str, args: str) -> str:
@@ -172,6 +215,10 @@ def command(owner: str, name: str, args: str, platform: str = "", chat_id: str =
         clips = service.list_clips(owner, words[0] if words else None)
         return "\n".join(f"{c.id} · {c.title[:60]} · {c.end - c.start:.0f}s{f' · {c.score:g}/10' if c.score is not None else ''}{'' if c.status == 'done' else ' · held back'}"
                          for c in clips) if clips else "No clips yet."
+    if name == "create":
+        return create_command(owner, platform, chat_id, args)
+    if name == "schedule":
+        return schedule_command(owner, platform, chat_id, args)
     if name == "story":
         return story_command(owner, platform, chat_id, args)
     if name == "settings":
@@ -402,10 +449,14 @@ class Courier:
 
     async def _clip(self, n: Notification, clip: Clip) -> None:
         path = Path(clip.path or "")
+        small = path.with_suffix(".small.mp4")
+        note = ""
+        if path.is_file() and path.stat().st_size > self.t.max_upload_bytes >= (small.stat().st_size if small.is_file() else 1 << 62):
+            note, path = f"\nChat-size copy; the full-quality master ({path.stat().st_size / 1e6:.0f} MB) is on the server.", small
         if not path.is_file():
             await self.t.send_text(n.chat_id, f"{n.body}\nThe file is no longer on the server.")
         elif path.stat().st_size <= self.t.max_upload_bytes:
-            await self.t.send_video(n.chat_id, path, n.body, clip)
+            await self.t.send_video(n.chat_id, path, n.body + note, clip)
         else:
             link = service.clip_link(clip.id)
             mb = path.stat().st_size / 1e6

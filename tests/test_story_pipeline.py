@@ -1,6 +1,5 @@
 """Whole story jobs, in-process: real ffmpeg, OpenCV and PostgreSQL. Claude's answers and the word times are scripted."""
 import json
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -14,7 +13,7 @@ from agent.service import UserError, get_job, notify  # noqa: F401
 from config.settings import get_settings
 from database.models import Notification
 from database.session import session_scope
-from tools import narration, story_quality, story_render, voice
+from tools import narration, story_quality, story_render
 from tools.ffmpeg import probe, read_frames
 from tools.registry import Context, execute
 from tools.story_specs import StorySpec

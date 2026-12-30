@@ -91,3 +91,21 @@ def build(out: Path, scenes: list[int], seconds: float = 5, fps: int = 30, size=
             p.stdin.write(bytes(W * H * 3))
     p.stdin.close()
     assert p.wait() == 0
+
+
+def story_lines(words: int, seed: int) -> list[str]:
+    """Simple English sentences with `words` words in total, different for every seed."""
+    rng = np.random.default_rng(seed)
+    pick = lambda xs: xs[int(rng.integers(len(xs)))]  # noqa: E731
+    who, place, thing = pick(["Kevin", "Laura", "Oscar", "Sophie"]), pick(["castle", "harbor", "tunnel", "forest", "station"]), pick(["lantern", "mirror", "ladder", "engine", "compass"])
+    verbs = ["opened", "followed", "carried", "dropped", "painted", "repaired", "borrowed", "counted", "buried", "traded"]
+    nouns = ["window", "bridge", "ticket", "blanket", "hammer", "garden", "letter", "pocket", "candle", "bottle", "rocket", "basket", "monkey", "planet", "button"]
+    out = [f"{who} joined the {place} server at midnight."]
+    left = words - len(out[0].split())
+    while left > 0:
+        s = f"{who} {pick(verbs)} the {pick(nouns)} near the {thing} and {pick(verbs)} a {pick(nouns)}.".split()
+        if left - len(s) < 4:
+            s = (s[:-1] + [s[-1].rstrip(".")] + ["and", "then", "everything", "went", "dark", "inside", "that", "old", place, "again"])[: left] if left > len(s) else s[:left]
+        out.append(" ".join(s).rstrip(".") + ".")
+        left -= len(s)
+    return out

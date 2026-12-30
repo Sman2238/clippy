@@ -84,7 +84,7 @@ def schedule(words: list[Word], frames: int, style: StoryStyle) -> list[tuple[in
         group.append(it)
         nxt = merged[i + 1][0] if i + 1 < len(merged) else frames
         end = nxt if nxt - it[1] <= HOLD * fps else it[1] + round(0.12 * fps)
-        size = 0
+        size, prev = 0, it
         for later in merged[i - len(group) + 1:]:
             if size and (size >= style.caption_words or prev[3] or later[0] - prev[1] > HOLD * fps):
                 break

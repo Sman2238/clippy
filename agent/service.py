@@ -95,9 +95,10 @@ def create_job(owner: str, platform: str, chat_id: str, ref: str, plan: EditPlan
     return start_job(owner, platform, chat_id, kind, norm, video_id, plan.model_dump() | ({"rerender": extra} if extra else {}), instructions)
 
 
-def start_job(owner: str, platform: str, chat_id: str, kind: str, norm: str, video_id: str | None, data: dict[str, Any], instructions: str) -> tuple[Job, bool]:
+def start_job(owner: str, platform: str, chat_id: str, kind: str, norm: str, video_id: str | None, data: dict[str, Any], instructions: str,
+              limit: int | None = None) -> tuple[Job, bool]:
     key = hashlib.sha256(json.dumps([owner, kind, norm, data], sort_keys=True).encode()).hexdigest()
-    limit = get_settings().max_active_jobs_per_user
+    limit = limit or get_settings().max_active_jobs_per_user
     try:
         with session_scope() as s:
             same = s.scalar(select(Job).where(Job.dedupe_key == key, Job.status.in_(ACTIVE)))

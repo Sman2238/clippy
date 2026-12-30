@@ -1,7 +1,7 @@
 """Typed data for Gaming Story Mode. Defaults were measured from the reference video (see GAMING_STORY_MODE.md)."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,13 @@ HEX = r"^#[0-9A-Fa-f]{6}$"
 SIZE = (1080, 1920)
 MIN_SHOT = 0.5   # seconds; shorter reads as a flash, not a cut
 VoiceProvider = Literal["local", "elevenlabs", "openai"]
+Mood = Literal["tense", "scary", "mysterious", "epic", "funny", "happy", "calm"]
+Effect = Literal["whoosh", "impact", "riser", "pop", "ding", "sting", "heartbeat", "glitch"]
+Beat = Literal["setup", "build", "reveal", "twist", "punchline", "calm"]
+Delivery = Literal["neutral", "excited", "tense", "whisper", "funny", "sad"]
+Genre = Literal["roblox", "minecraft", "scary", "mystery", "funny", "facts", "custom"]
+Origin = Literal["generated", "library", "stock"]
+MOODS, EFFECTS, GENRES = get_args(Mood), get_args(Effect), get_args(Genre)
 
 
 class StoryStyle(BaseModel):
@@ -33,25 +40,72 @@ class StoryStyle(BaseModel):
     fps: Literal[30, 60] = 30
     max_pause: float = Field(0.45, ge=0.1, le=5, description="Longer silences in the narration are shortened to this many seconds")
     game_volume: float = Field(0, ge=0, le=1, description="Loudness of the gameplay's own sound under the voice; 0 = off, 0.15 = faint")
-    music: str | None = Field(None, description="File name from list_assets")
-    music_volume: float = Field(0.12, ge=0, le=1)
+    music: str | None = Field(None, description="File name from list_assets, or an original track by mood: mood:tense, mood:scary, mood:mysterious, mood:epic, mood:funny, mood:happy, mood:calm")
+    music_volume: float = Field(0.12, ge=0, le=1, description="0 = no music")
+    effects_volume: float = Field(0.5, ge=0, le=1, description="Sound effects on important moments; 0 = none")
     voice_provider: VoiceProvider | None = Field(None, description="Who speaks a written script; unset = the server's default")
     voice: str | None = Field(None, max_length=80, description="Voice name (local, openai) or voice id (elevenlabs)")
     voice_speed: float = Field(1.1, ge=0.7, le=1.5)
+    voice_energy: Literal["calm", "normal", "energetic"] = "normal"
     watermark: str | None = Field(None, max_length=60)
 
 
 NULLABLE = {k for k, f in StoryStyle.model_fields.items() if f.default is None}
 
 
+class Brief(BaseModel):
+    """What to invent. Everything else is up to the agent."""
+    genre: Genre = "custom"
+    topic: str = Field("", max_length=500)
+    seconds: int = Field(45, ge=10, le=180)
+    visuals: list[Origin] | None = None  # None = every configured source, in the configured order
+    nonce: str = ""                      # tells apart several videos asked for at once
+
+
+class Cue(BaseModel):
+    t: float
+    sound: Effect
+
+
+class Sentence(BaseModel):
+    """One sentence of a written story, with its direction."""
+    text: str
+    show: str = ""          # what should be on screen
+    search: str = ""        # two to four plain words for a stock library
+    beat: Beat = "build"
+    delivery: Delivery = "neutral"
+    sound: Effect | None = None
+    take: int = 0           # raised to have the sentence recorded again
+
+
+class Tale(BaseModel):
+    """A story the agent wrote itself."""
+    title: str
+    description: str
+    hashtags: list[str]
+    genre: Genre
+    topic: str = ""
+    fictional: bool
+    premise: str
+    mood: Mood
+    look: str = ""          # the common visual style of generated pictures
+    seconds: int = 45       # the length that was asked for
+    sentences: list[Sentence]
+    scores: dict = {}       # the script editor's verdict
+    credits: list[str] = []
+    origins: dict[str, int] = {}  # where the footage came from
+
+
 class StoryPlan(BaseModel):
     """What one story job was asked to do."""
     model_config = ConfigDict(extra="forbid")
-    videos: list[str] = Field(min_length=1, max_length=40)  # video ids, or links/paths that the job registers first
+    videos: list[str] = Field(max_length=40)  # video ids, or links/paths that the job registers first
     narration: str | None = None  # narration id
     script: str | None = Field(None, max_length=20000)
     style: StoryStyle = StoryStyle()
     seed: int = 1
+    brief: Brief | None = None       # autonomous: write the story and find the pictures too
+    respeak: list[int] = []          # 1-based sentences of base_clip to record again
     base_clip: str | None = None     # the version this one changes
     replace_shots: list[int] = []    # 1-based shot numbers of base_clip that need other footage
     wishes: str = Field("", max_length=1000)
@@ -80,6 +134,8 @@ class Shot(BaseModel):
     line: int = 0        # narration line it illustrates
     punch: float = 1.0   # static crop-in
     cx: float = 0.5      # horizontal centre of the crop, 0..1
+    move: Literal["in", "out", "still"] = "in"
+    enter: Literal["cut", "snap", "flash"] = "cut"
     reuse: int = 0       # how often this stretch had been shown before
     what: str = ""
 
@@ -95,6 +151,8 @@ class StorySpec(BaseModel):
     script: str | None = None
     seed: int = 1
     wishes: str = ""
+    tale: Tale | None = None
+    cues: list[Cue] = []
     words: list[Word]
     frames: int
     shots: list[Shot]

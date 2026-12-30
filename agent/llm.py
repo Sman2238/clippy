@@ -44,8 +44,21 @@ def spent_today() -> float:
 
 
 def spent_on_job(job_id: str) -> float:
+    """Claude only: pictures and voices have their own limits."""
     with session_scope() as s:
-        return float(s.scalar(select(func.coalesce(func.sum(ApiUsage.cost_usd), 0.0)).where(ApiUsage.job_id == job_id)))
+        return float(s.scalar(select(func.coalesce(func.sum(ApiUsage.cost_usd), 0.0)).where(ApiUsage.job_id == job_id, ApiUsage.purpose.not_in(("visuals", "voice")))))
+
+
+def record_cost(owner: str, job_id: str | None, purpose: str, model: str, usd: float) -> None:
+    """Paid services other than Claude count against the same daily budget."""
+    with session_scope() as s:
+        s.add(ApiUsage(owner=owner, job_id=job_id, purpose=purpose, model=model[:80], input_tokens=0, output_tokens=0, cache_write_tokens=0, cache_read_tokens=0, cost_usd=usd))
+
+
+def check_daily_budget(extra: float = 0) -> None:
+    s = get_settings()
+    if (d := spent_today()) + extra > s.daily_budget_usd:
+        raise BudgetExceeded(f"Today's budget does not allow this (${d:.2f} of ${s.daily_budget_usd:.2f} used). It resets at midnight UTC.")
 
 
 class LLM:

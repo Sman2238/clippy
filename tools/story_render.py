@@ -17,11 +17,11 @@ import numpy as np
 
 from config.resources import detect
 from config.settings import get_settings
-from tools import render, story_captions
-from tools.ffmpeg import Cancelled, FFmpegError, MediaInfo, run
-from tools.narration import RATE, read_wav, write_wav
-from tools.specs import FramingPlan, RenderStyle, Word
-from tools.story_specs import SIZE, Shot, StoryStyle
+from tools import render, sound, story_captions
+from tools.ffmpeg import Cancelled, FFmpegError, MediaInfo, probe, run
+from tools.narration import RATE, read_wav
+from tools.specs import Word
+from tools.story_specs import SIZE, Cue, Shot, StoryStyle
 
 MAX_PUSH = 0.18
 Check = Callable[[], bool] | None
@@ -43,15 +43,22 @@ def shot_filter(s: Shot, src: MediaInfo, style: StoryStyle) -> str:
     y = max(0, (src.height - h) // 2)
     f = [f"setpts=PTS-STARTPTS,fps={fps},crop={w}:{h}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1"]
     push = min(MAX_PUSH, style.zoom / 100 * n / fps)
-    if push > 0.002:  # per-frame perspective, because it moves by fractions of a pixel; crop and zoompan visibly shake
-        k = f"(1-1/(1+{push:.5f}*on/{n}))/2"
+    if s.move == "still":
+        push = 0
+    amount = f"{push:.5f}*" + (f"(1-on/{n})" if s.move == "out" else f"on/{n}")
+    if s.enter == "snap":
+        amount += "+0.13*exp(-on/2.5)"  # arrives too close and settles within a few frames
+    if push > 0.002 or s.enter == "snap":  # per-frame perspective, because it moves by fractions of a pixel; crop and zoompan visibly shake
+        k = f"(1-1/(1+{amount}))/2"
         f.append(f"perspective=x0='W*{k}':y0='H*{k}':x1='W-W*{k}':y1='H*{k}':x2='W*{k}':y2='H-H*{k}':x3='W-W*{k}':y3='H-H*{k}':interpolation=cubic:eval=frame")
+    if s.enter == "flash":
+        f.append("fade=t=in:start_frame=0:nb_frames=6:color=white")
     f.append("tpad=stop_mode=clone:stop_duration=2,format=yuv420p")
     return ",".join(f)
 
 
 def shot_name(s: Shot, src: Source, style: StoryStyle) -> str:
-    key = json.dumps([str(src.path), src.info.size_bytes, s.src, s.f1 - s.f0, s.punch, s.cx, style.zoom, style.fps, bool(style.game_volume)])
+    key = json.dumps([str(src.path), src.info.size_bytes, s.src, s.f1 - s.f0, s.punch, s.cx, style.zoom, style.fps, bool(style.game_volume), s.move, s.enter])
     return "shot-" + hashlib.sha256(key.encode()).hexdigest()[:20]
 
 
@@ -102,9 +109,8 @@ def render_shots(shots: list[Shot], sources: dict[str, Source], style: StoryStyl
     return [folder / f"{shot_name(s, sources[s.video], style)}.mp4" for s in shots]
 
 
-def _sound(narration: Path, files: list[Path], shots: list[Shot], style: StoryStyle, seconds: float, workdir: Path, cancelled: Check) -> Path:
-    """Narration, optional gameplay sound and music, levelled to the platform's loudness."""
-    voice = narration
+def _sound(narration: Path, files: list[Path], shots: list[Shot], style: StoryStyle, seconds: float, workdir: Path, cues: list[Cue], clean: bool, cancelled: Check) -> Path:
+    game = None
     if style.game_volume:
         x, _ = read_wav(narration)
         bed = np.zeros(int(seconds * RATE), np.float32)
@@ -122,22 +128,45 @@ def _sound(narration: Path, files: list[Path], shots: list[Shot], style: StorySt
                 bed[a: a + len(g)] = g
         level = lambda v: float(np.sqrt((v[np.abs(v) > 0.003] ** 2).mean())) if (np.abs(v) > 0.003).any() else 0.0  # noqa: E731
         if (b := level(bed)):
-            bed *= level(x) / b * style.game_volume  # relative to the voice, however loud the game was recorded
-            bed[: len(x)] += x[: len(bed)]
-            peak = float(np.abs(bed).max())
-            voice = workdir / "voice-game.wav"
-            write_wav(voice, bed / max(1.0, peak / 0.98), RATE)
-    r = render.RenderRequest(voice, MediaInfo(seconds, 0, 0, style.fps, True, "", 0), 0, seconds, RenderStyle(music=style.music, music_volume=style.music_volume),
-                             FramingPlan(mode="fit"), [], workdir, workdir)
-    return render.build_audio(r, cancelled)
+            game = bed * level(x) / b * style.game_volume  # relative to the voice, however loud the game was recorded
+    out = workdir / "audio.wav"
+    stats = sound.mix(narration, seconds, out, workdir, music=style.music, music_volume=style.music_volume, cues=cues, effects_volume=style.effects_volume, game=game, clean=clean,
+                      cancelled=cancelled)
+    (workdir / "sound.json").write_text(json.dumps(stats))
+    return out
+
+
+def encoder_args(encoder: str, threads: int) -> list[str]:
+    """The master aims at a fixed bitrate (12-20 Mbps for TikTok); a smaller copy for chat is made afterwards when needed."""
+    rate = get_settings().story_bitrate_mbps
+    args = render.encoder_args(encoder, 1, threads)
+    for flag in ("-maxrate", "-bufsize", "-crf", "-cq", "-global_quality", "-b:v"):
+        if flag in args:
+            i = args.index(flag)
+            del args[i: i + 2]
+    return [*args, "-b:v", f"{rate:g}M", "-minrate", f"{rate * 0.86:g}M", "-maxrate", f"{min(20, rate * 1.35):g}M", "-bufsize", f"{rate * 1.5:g}M",
+            *(["-x264-params", "nal-hrd=vbr:filler=1"] if encoder == "libx264" else [])]
+
+
+def small_copy(master: Path, limit_bytes: int, cancelled: Check = None) -> Path:
+    """The same video under the chat platform's upload limit."""
+    out = master.with_suffix(".small.mp4")
+    seconds = probe(master).duration
+    rate = int(limit_bytes * 8 * 0.94 / seconds / 1000 - 192)
+    res = detect()
+    run(["-v", "error", "-i", str(master), "-c:v", "libx264", "-preset", "veryfast" if res.threads_per_job < 6 else "medium", "-crf", "18", "-maxrate", f"{rate}k",
+         "-bufsize", f"{rate}k", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", "-threads", str(res.threads_per_job), str(out.with_suffix(".part.mp4"))],
+        cancelled=cancelled)
+    out.with_suffix(".part.mp4").rename(out)
+    return out
 
 
 def assemble(shots: list[Shot], files: list[Path], words: list[Word], narration: Path, frames: int, style: StoryStyle, workdir: Path, output: Path,
-             progress: Callable[[float], None] | None = None, cancelled: Check = None) -> str:
+             progress: Callable[[float], None] | None = None, cancelled: Check = None, cues: list[Cue] | None = None, clean: bool = False) -> str:
     """Join the shots, burn in the captions, add the sound. -> the caption script"""
     workdir.mkdir(parents=True, exist_ok=True)
     seconds = frames / style.fps
-    audio = _sound(narration, files, shots, style, seconds, workdir, cancelled)
+    audio = _sound(narration, files, shots, style, seconds, workdir, cues or [], clean, cancelled)
     ass = story_captions.build(words, frames, style)
     (workdir / "captions.ass").write_text(ass, encoding="utf-8")
     if not (workdir / "fonts").exists():
@@ -150,7 +179,7 @@ def assemble(shots: list[Shot], files: list[Path], words: list[Word], narration:
         last = "format=nv12,hwupload" if enc == "h264_vaapi" else "format=yuv420p"
         run(["-v", "error", *pre, "-f", "concat", "-safe", "0", "-i", "shots.txt", "-i", audio.name, "-filter_complex",
              f"[0:v:0]fps={style.fps},setpts=N/({style.fps}*TB),ass=captions.ass:fontsdir=fonts,{last}[v]", "-map", "[v]", "-map", "1:a:0", "-frames:v", str(frames),
-             *render.encoder_args(enc, seconds, res.threads_per_job), "-r", str(style.fps), "-c:a", "aac", "-b:a", "192k", "-t", f"{seconds:.3f}",
+             *encoder_args(enc, res.threads_per_job), "-r", str(style.fps), "-c:a", "aac", "-b:a", "192k", "-t", f"{seconds:.3f}",
              "-movflags", "+faststart", "-map_metadata", "-1", "out.mp4"], duration=seconds, progress=progress, cancelled=cancelled, cwd=workdir)
         output.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(workdir / "out.mp4", output)

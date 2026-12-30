@@ -8,10 +8,10 @@ import shutil
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from agent import memory, story, story_service
+from agent import creator, memory, story, story_service
 from agent.llm import LLMError
 from agent.service import notify
 from config.resources import detect
@@ -24,12 +24,13 @@ from tools.files import check_disk
 from tools.specs import Word
 from tools.story_specs import Moment, Shot, StoryPlan, StorySpec
 from workers.pipeline import Runner
+from workers.studio import Studio, text_of
 
 log = logging.getLogger(__name__)
-STAGES = {"ingest": (0, 4), "voice": (4, 14), "words": (14, 26), "footage": (26, 52), "match": (52, 60), "render": (60, 90), "check": (90, 100)}
+STAGES = {"ingest": (0, 2), "write": (2, 8), "voice": (8, 16), "words": (16, 24), "visuals": (24, 40), "footage": (40, 54), "match": (54, 60), "render": (60, 90), "check": (90, 100)}
 
 
-class StoryRunner(Runner):
+class StoryRunner(Studio, Runner):
     stages = STAGES
 
     def load_plan(self) -> StoryPlan:
@@ -37,9 +38,9 @@ class StoryRunner(Runner):
 
     # ------------------------------------------------ inputs
 
-    def gather(self) -> None:
+    def gather(self, refs: list[str]) -> None:
         self.videos: dict[str, Video] = {}
-        for i, ref in enumerate(self.plan.videos):
+        for i, ref in enumerate(refs):
             with session_scope() as s:
                 v = s.scalar(select(Video).where(Video.owner == self.job.owner, Video.id == ref))
             v = v or self.fetch(ref, f"downloaded{i}")
@@ -61,6 +62,8 @@ class StoryRunner(Runner):
                 return n
             if self.plan.narration:
                 raise MediaError("The narration file is no longer on the server.")
+        if self.tale:
+            return self.record(self.tale)
         st, script = self.plan.style, self.plan.script
         provider, name = voice.resolve(st.voice_provider, st.voice)
         key = voice.cache_key(script, provider, name, st.voice_speed)
@@ -87,41 +90,50 @@ class StoryRunner(Runner):
         frames = round(len(x) / rate * st.fps)
         if "words" in self.state:
             return wav, [Word(**w) for w in self.state["words"]], frames
-        if base and base.narration == n.id and base.style.max_pause == st.max_pause and base.script == self.plan.script:
+        if base and base.narration == n.id and base.style.max_pause == st.max_pause and base.script == self.script:
             words = base.words  # corrections made last time are kept
         else:
             a16 = self.dir / "words.wav"
             extract_wav(wav, a16, cancelled=self.cancelled)
             sound = load_wav(a16)
             report = self.progress("words", "timing every word")
-            words, _ = narration.time_words(sound, self.plan.script, get_settings().whisper_language, lambda t: report(t * 16000 / len(sound)), self.cancelled)
+            words, _ = narration.time_words(sound, self.script, get_settings().whisper_language, lambda t: report(t * 16000 / len(sound)), self.cancelled)
         self.checkpoint(words=[w.model_dump() for w in words])
         return wav, words, frames
 
     # ------------------------------------------------ footage
 
+    def study(self, v: Video, tell) -> list[Moment]:
+        """What is in one recording. Cached per file, so the same footage is only looked at once."""
+        src = story_render.Source(Path(v.path), MediaInfo(v.duration, v.width, v.height, v.fps, v.has_audio, "", v.size_bytes))
+        data = self.cached("footage:v1", lambda: footage.analyse(src.path, src.info, self.dir, lambda f: tell(f * 0.7), self.cancelled), v.sha256)
+        if v.source.startswith(("generated:", "stock:")):  # made or searched for a known scene
+            what = (v.card or {}).get("what", "")
+            return footage.to_moments(v.id, data, [{"what": what, "kind": "gameplay", "interest": 6}] * len(data["moments"]))
+        notes = None
+        try:
+            def look():
+                tiles = footage.tiles_for(src.path, src.info, data["moments"], self.dir)
+                return story.describe(self.llm, footage.sheets(tiles), len(tiles), get_settings().claude_review_effort)
+            seen = self.cached("scenes:v2", look, v.sha256)
+            notes = seen["v"]
+            if not (v.card or {}).get("look"):
+                with session_scope() as s:
+                    s.execute(update(Video).where(Video.id == v.id).values(card=(v.card or {}) | seen["card"]))
+        except LLMError as e:
+            self.without_ai(e)
+        tell(1)
+        return footage.to_moments(v.id, data, notes)
+
     def survey(self) -> list[Moment]:
-        """Everything known about the gameplay. Cached per file, so the same recording is only studied once."""
+        """Everything known about the gameplay."""
         out: list[Moment] = []
-        s_ = get_settings()
-        for i, (vid, v) in enumerate(self.videos.items()):
-            tell = self.progress("footage", f"studying gameplay {i + 1} of {len(self.videos)}" if len(self.videos) > 1 else "studying the gameplay")
-            part = lambda f, i=i, tell=tell: tell((i + f) / len(self.videos))  # noqa: E731
-            src = self.sources[vid]
-            data = self.cached("footage:v1", lambda: footage.analyse(src.path, src.info, self.dir, lambda f: part(f * 0.7), self.cancelled), v.sha256)
-            notes = None
-            try:
-                def look():
-                    tiles = footage.tiles_for(src.path, src.info, data["moments"], self.dir)
-                    return {"v": story.describe(self.llm, footage.sheets(tiles), len(tiles), s_.claude_review_effort)}
-                notes = self.cached("scenes:v1", look, v.sha256)["v"]
-            except LLMError as e:
-                self.without_ai(e)
-            part(1)
-            out += footage.to_moments(vid, data, notes)
+        for i, v in enumerate(self.videos.values()):
+            tell = self.progress("footage", f"studying footage {i + 1} of {len(self.videos)}" if len(self.videos) > 1 else "studying the footage")
+            out += self.study(v, lambda f, i=i, tell=tell: tell((i + f) / len(self.videos)))
             self.guard()
         if not out:
-            raise MediaError("I found no usable picture in the gameplay footage.")
+            raise MediaError("I found no usable picture in the footage.")
         return out
 
     def without_ai(self, e: Exception) -> None:
@@ -144,15 +156,21 @@ class StoryRunner(Runner):
         if same_cut and same_footage:
             keep = {i: s for i, s in enumerate(base.shots) if i + 1 not in p.replace_shots}
             banned += [self.span(base.shots[i - 1]) for i in p.replace_shots]
-        wanted: dict[int, list[int]] = {}
-        if not same_cut or len(keep) < len(base.shots):
+        tale, seconds = self.tale, frames / st.fps
+        when = timeline.spans(tale.sentences, words, seconds) if tale else []
+        wanted: dict[int, list[int]] = self.made_for_lines(tale, when, self.made_for, moments) if tale else {}
+        self.tied = set(wanted)
+        if tale:
+            title = title or tale.title
+        if (not same_cut or len(keep) < len(base.shots)) and len(wanted) < len(lines):
             try:
-                found, wanted = story.match(self.llm, lines, moments, p.wishes, memory.rules_text(self.job.owner))
+                found, matched = story.match(self.llm, lines, moments, p.wishes, memory.rules_text(self.job.owner))
                 title = title or found
+                wanted = matched | wanted
             except LLMError as e:
                 self.without_ai(e)
         report(0.8)
-        cuts = [s.f0 for s in base.shots] + [frames] if same_cut else timeline.plan_cuts(words, frames, st.fps, st.shot_seconds)
+        cuts = [s.f0 for s in base.shots] + [frames] if same_cut else timeline.plan_cuts(words, frames, st.fps, st.shot_seconds, [(a, b, timeline.PACE[x.beat]) for x, (a, b) in zip(tale.sentences, when)] if tale else None)
         self.wanted, self.lines, self.cuts = wanted, lines, cuts
         shots = self.assign(moments, banned, keep)
         for _ in range(3):  # look at the chosen footage before rendering: black and frozen stretches go
@@ -162,14 +180,17 @@ class StoryRunner(Runner):
                 break
             banned += [self.span(shots[i]) for i in dull]
             shots = self.assign(moments, banned, {i: s for i, s in enumerate(shots) if i not in dull})
+        if tale and len(keep) < len(shots):
+            shots = [k if i in keep else d for i, (k, d) in enumerate(zip(shots, timeline.direct(shots, st.fps, tale.sentences, when)))]
         title = title or " ".join(w.text for w in words[:7]).strip(" ,.;:") or "Story"
-        spec = StorySpec(title=title[:80], style=st, videos=list(self.videos), narration=self.state["narration_id"], generated=self.state["generated"], script=p.script,
-                         seed=p.seed, wishes=p.wishes, words=words, frames=frames, shots=shots, banned=banned)
+        spec = StorySpec(title=title[:80], style=st, videos=list(self.videos), narration=self.state["narration_id"], generated=self.state["generated"], script=self.script,
+                         seed=p.seed, wishes=p.wishes, words=words, frames=frames, shots=shots, banned=banned,
+                         tale=tale, cues=timeline.cues(tale.sentences, when) if tale else [])
         self.checkpoint(spec=spec.model_dump())
         return spec
 
     def assign(self, moments: list[Moment], banned: list, keep: dict[int, Shot]) -> list[Shot]:
-        return timeline.assign(self.cuts, self.plan.style.fps, self.lines, moments, self.wanted, {k: v.duration for k, v in self.videos.items()}, self.plan.seed, banned, keep)
+        return timeline.assign(self.cuts, self.plan.style.fps, self.lines, moments, self.wanted, {k: v.duration for k, v in self.videos.items()}, self.plan.seed, banned, keep, self.seen_before(), self.tied)
 
     def span(self, s: Shot) -> tuple[str, float, float]:
         return s.video, s.src, round(s.src + (s.f1 - s.f0) / self.plan.style.fps, 3)
@@ -195,14 +216,15 @@ class StoryRunner(Runner):
     def produce(self, spec: StorySpec, wav: Path, moments: list[Moment]) -> tuple[Path, StorySpec, dict, float, int]:
         """Render, measure, correct, and keep the best version."""
         s_ = get_settings()
-        best = None
+        best, moved_captions = None, False
         limit = 1 + (s_.qc_max_corrections if s_.qc_enabled else 0)
         for attempt in range(limit):
             again = " again with corrections" if attempt else ""
             report = self.progress("render" if not attempt else "check", f"editing {len(spec.shots)} shots{again}")
             files = story_render.render_shots(spec.shots, self.sources, spec.style, self.dir / "shots", lambda f, r=report: r(f * 0.65), self.cancelled)
             out, work = self.dir / f"try{attempt}.mp4", self.dir / f"work{attempt}"
-            story_render.assemble(spec.shots, files, spec.words, wav, spec.frames, spec.style, work, out, lambda f, r=report: r(0.65 + 0.35 * f), self.cancelled)
+            story_render.assemble(spec.shots, files, spec.words, wav, spec.frames, spec.style, work, out, lambda f, r=report: r(0.65 + 0.35 * f), self.cancelled,
+                                  cues=spec.cues, clean=not spec.generated)
             self.guard()
             if not s_.qc_enabled:
                 return out, spec, {}, 10.0, 1
@@ -210,40 +232,64 @@ class StoryRunner(Runner):
             rep = story_quality.check(out, spec, files, wav, work, self.cancelled)
             self.guard()
             opinion = self.look_over(out, spec, rep, work)
+            card = story_quality.scorecard(rep, opinion, spec.tale, s_.story_min_score)
             replace = sorted({n - 1 for n in opinion.replace if 1 <= n <= len(spec.shots)}) if opinion else []
             score = rep.score
             if opinion:
-                score = max(0.0, score - 0.25 * max(0, 7 - opinion.footage_fit) - 0.35 * max(0, 7 - opinion.readability) - min(2.0, 0.3 * len(replace)))
-            quality = {"technical": rep.model_dump() | {"score": rep.score}, "review": opinion.model_dump() if opinion else None, "attempt": attempt + 1}
+                score = max(0.0, score - 0.25 * max(0, 7 - opinion.visual_quality) - 0.2 * max(0, 7 - opinion.editing) - 0.25 * max(0, 7 - opinion.footage_fit) - 0.35 * max(0, 7 - opinion.readability) - min(2.0, 0.3 * len(replace)))
+            quality = {"technical": rep.model_dump() | {"score": rep.score}, "review": opinion.model_dump() if opinion else None, "attempt": attempt + 1, "scorecard": card}
             if best is None or score > best[3]:
                 best = (out, spec, quality, round(score, 1), attempt + 1)
             codes = {i.code: i for i in rep.issues}
             bad = sorted({*replace, *(codes["black_frames"].shots if "black_frames" in codes else [])})
             shift = rep.audio_offset if "audio_shift" in codes else 0
-            if attempt + 1 == limit or (not bad and not shift):
-                break
             change: dict = {}
+            style: dict = {}
+            if "caption_look" in card["below"] and opinion and opinion.caption_height and abs(opinion.caption_height - spec.style.caption_y) >= 4 and not moved_captions:
+                style["caption_y"], moved_captions = float(min(72, max(25, opinion.caption_height))), True
+            if "audio_mix" in card["below"] and spec.style.music and (rep.sound.get("music_below_voice_db") or 99) < 14:
+                style["music_volume"] = round(spec.style.music_volume * 0.6, 3)
+            if attempt + 1 == limit or not (bad or shift or style):
+                break
+            if style:
+                change["style"] = spec.style.model_copy(update=style)
             if bad:
                 change["banned"] = [*spec.banned, *(self.span(spec.shots[i]) for i in bad)]
                 self.cuts = [s.f0 for s in spec.shots] + [spec.frames]
-                change["shots"] = self.assign(moments, change["banned"], {i: s for i, s in enumerate(spec.shots) if i not in bad})
+                fresh = self.assign(moments, change["banned"], {i: s for i, s in enumerate(spec.shots) if i not in bad})
+                change["shots"] = [n.model_copy(update={"move": o.move, "enter": o.enter}) for n, o in zip(fresh, spec.shots)]
             if shift:
                 change["words"] = story_quality.moved(spec.words, shift)
-            log.info("job %s: score %.1f, replacing shots %s, moving captions %.3f s", self.job.id, score, [i + 1 for i in bad], shift)
+            log.info("job %s: score %.1f, replacing shots %s, moving captions %.3f s, style %s", self.job.id, score, [i + 1 for i in bad], shift, style)
             spec = spec.model_copy(update=change)
         return best
 
     def work(self) -> str:
         self.notes: dict[str, str] = {}
-        st = self.plan.style
-        self.gather()
+        self.made_for: dict[int, list[str]] = {}
+        self.tied: set[int] = set()
+        st, p = self.plan.style, self.plan
         base = None
-        if self.plan.base_clip:
+        if p.base_clip:
             with session_scope() as s:
-                base = StorySpec.model_validate(s.get(Clip, self.plan.base_clip).spec["story"])
+                base = StorySpec.model_validate(s.get(Clip, p.base_clip).spec["story"])
+        if p.brief:
+            self.tale = self.invent()
+            st.voice, st.voice_speed = self.state.get("voice", st.voice), self.state.get("voice_speed", st.voice_speed)
+            if not st.music and "music" not in memory.story_preferences(self.job.owner):
+                st.music = f"mood:{self.tale.mood}"
+        else:
+            self.gather(p.videos)
+            self.tale = base.tale if base and p.script == base.script else None
+            for i in p.respeak if self.tale else []:
+                self.tale.sentences[i - 1].take += 2  # the odd takes belong to the automatic second try
         n = self.speak()
+        self.script = text_of(self.tale.sentences) if self.tale else p.script
         self.state |= {"narration_id": n.id, "generated": n.kind == "generated"}
         wav, words, frames = self.listen(n, base)
+        if p.brief:
+            refs, self.made_for = self.find_pictures(self.tale, frames / st.fps)
+            self.gather(refs)
         self.wanted, self.lines = {}, timeline.phrases(words)
         moments = self.survey()
         spec = self.arrange(words, frames, moments, base)
@@ -264,6 +310,9 @@ class StoryRunner(Runner):
         final.with_suffix(".project.json").write_text(json.dumps(project, indent=1, default=str), encoding="utf-8")
         values = dict(title=spec.title, start=0.0, end=spec.frames / spec.style.fps, candidate={}, spec={"story": spec.model_dump()}, path=str(final), size_bytes=final.stat().st_size,
                       status="done", score=score if quality else None, quality=quality, renders=tries)
+        if final.stat().st_size > (limit := getattr(get_settings(), f"{self.job.platform}_max_upload_mb", 49) * 1_000_000):
+            self.progress("check", "making a copy that fits into the chat")
+            story_render.small_copy(final, limit, self.cancelled)
         with session_scope() as s:
             return s.scalar(insert(Clip).values(id=uuid.uuid4().hex[:12], job_id=self.job.id, rank=1, **values)
                             .on_conflict_do_update(constraint="uq_clip_rank", set_=values).returning(Clip))
@@ -276,11 +325,26 @@ class StoryRunner(Runner):
         text = f"Your story “{spec.title}” is finished: {spec.frames / spec.style.fps:.0f} seconds, a cut every {pace['average']:g}s."
         if pace["reused"] > 0.1 * pace["shots"]:
             text += f" There was not enough fresh footage, so {pace['reused']} of {pace['shots']} shots reuse earlier moments with a different crop. More gameplay will fix that."
+        card = quality.get("scorecard")
+        if card:
+            marks = ", ".join(f"{story_quality.NAMES[k]} {v:g}" for k, v in card["marks"].items() if v is not None)
+            if card["passed"]:
+                text += f"\n\nQuality check passed (every category at least {card['minimum']:g}/10): {marks}."
+            else:
+                short = [story_quality.NAMES[k] for k in card["below"]]
+                text += "\n\nQuality check NOT passed: " + "; ".join(x for x in (f"below {card['minimum']:g}/10 in {', '.join(short)}" if short else "",
+                                                                                f"not judged: {', '.join(story_quality.NAMES[k] for k in card['unrated'])}" if card["unrated"] else "") if x) + f". Marks: {marks}."
         left = [i["detail"] for i in quality.get("technical", {}).get("issues", [])]
         if left:
-            text += f" Not perfect yet: {'; '.join(left)}."
+            text += f" Known flaws: {'; '.join(left)}."
         elif quality.get("review") and quality["review"]["problem"]:
             text += f" Weakest point: {quality['review']['problem']}"
+        if spec.tale:
+            t = spec.tale
+            made = {"generated": "generated clips", "library": "videos from your library", "stock": "licensed stock clips"}
+            text += "\nPictures: " + ", ".join(f"{n} {made[k]}" for k, n in t.origins.items()) + "." if t.origins else ""
+            text += "\nThis is an invented story." if t.fictional else "\nThese are meant as facts. They were checked by a second AI reading, not against sources: please verify them before you post."
+            text += f"\n\nTo paste under the video:\n{t.title}\n{creator.caption(t)}"
         if self.notes.get("ai"):
-            text += f" {self.notes['ai']}"
-        return text + " Tell me what to change, for example “bigger captions” or “faster cuts”."
+            text += f"\n{self.notes['ai']}"
+        return text + "\n\nTell me what to change, for example “bigger captions” or “faster cuts”."

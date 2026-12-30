@@ -67,13 +67,26 @@ def build_audio(r: RenderRequest, cancelled: Check = None) -> Path:
     run([*args, "-filter_complex", graph, "-map", "[a]", "-c:a", "pcm_f32le", str(mix)], cancelled=cancelled)
     if not s.normalize_audio:
         return mix
+    return master(mix, out, cancelled)
+
+
+def master(mix: Path, out: Path, cancelled: Check = None, limit: bool = False) -> Path:
+    """Two-pass loudness normalisation; `limit` first tames peaks that would keep it from reaching the target. Leaves near-silence alone and returns the file to use."""
     m = measure_loudness(mix, cancelled)
     try:
         silent = float(m["input_i"]) < -60
     except ValueError:
         silent = True
     if silent:  # amplifying silence only produces noise
-        return mix
+        run(["-v", "error", "-i", str(mix), "-c:a", "pcm_s16le", str(out)], cancelled=cancelled)
+        return out
+    if limit and float(m["input_tp"]) - float(m["input_i"]) > 11.5:
+        tamed = mix.with_suffix(".limited.wav")
+        ceiling = min(1.0, max(0.0625, 10 ** ((float(m["input_i"]) + 11) / 20)))
+        run(["-v", "error", "-i", str(mix), "-af", f"aresample=192000,alimiter=limit={ceiling:.4f}:attack=3:release=70:level=false,aresample=48000", "-c:a", "pcm_f32le", str(tamed)],
+            cancelled=cancelled)
+        tamed.replace(mix)
+        m = measure_loudness(mix, cancelled)
     run(["-v", "error", "-i", str(mix), "-af",
          f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
          f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample=48000",

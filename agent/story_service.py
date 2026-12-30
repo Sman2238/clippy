@@ -13,9 +13,9 @@ from agent.service import UserError
 from config.settings import get_settings
 from database.models import Clip, Job, Narration, Video
 from database.session import session_scope
-from tools import story_captions, voice
+from tools import sound, story_captions, voice
 from tools.ffmpeg import MediaError
-from tools.files import resolve_asset, resolve_media, sha256
+from tools.files import resolve_media, sha256
 from tools.narration import AUDIO_EXT, probe_audio
 from tools.story_specs import NULLABLE, StoryPlan, StoryStyle
 
@@ -83,7 +83,7 @@ def waiting_footage(owner: str) -> list[Video]:
     """Videos that arrived since the last story and were not used for clips: oldest first."""
     last = _last_story(owner)
     with session_scope() as s:
-        q = select(Video).where(Video.owner == owner, ~Video.deleted, Video.created_at > datetime.now(UTC) - RECENT,
+        q = select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("generated:%"), ~Video.source.like("stock:%"), Video.source != "library", Video.created_at > datetime.now(UTC) - RECENT,
                                 ~select(Job.id).where(Job.video_id == Video.id, Job.kind != "story").exists())
         if last:
             q = q.where(Video.created_at > last.created_at)
@@ -100,7 +100,7 @@ def style_for(owner: str, changes: dict[str, Any], base: StoryStyle | None = Non
     st = StoryStyle.model_validate(data)
     st.caption_font = story_captions.font_file(st.caption_font)[0]
     if st.music:
-        resolve_asset("music", st.music)
+        sound.check(st.music)
     return st
 
 
@@ -164,7 +164,7 @@ def get_story(owner: str, ref: str = "latest") -> Clip:
 
 
 def edit_story(owner: str, platform: str, chat_id: str, ref: str = "latest", *, changes: dict[str, Any] | None = None, replace_shots: list[int] | None = None,
-               add_videos: list[str] | None = None, narration: str | None = None, script: str | None = None, reshuffle: bool = False, wishes: str = "",
+               add_videos: list[str] | None = None, narration: str | None = None, script: str | None = None, reshuffle: bool = False, respeak: list[int] | None = None, wishes: str = "",
                instructions: str = "") -> tuple[Job, bool]:
     """A new version of a finished story. With nothing to change it is rendered again exactly as it was."""
     clip = get_story(owner, ref)
@@ -173,8 +173,15 @@ def edit_story(owner: str, platform: str, chat_id: str, ref: str = "latest", *, 
     bad = [n for n in replace_shots or [] if not 1 <= n <= len(old["shots"])]
     if bad:
         raise UserError(f"That video has shots 1 to {len(old['shots'])}; there is no shot {bad[0]}.")
+    tale = old.get("tale")
+    if respeak and not tale:
+        raise UserError("Single sentences can be recorded again only in stories I wrote. For this one, send a new recording or script.")
+    bad = [n for n in respeak or [] if not 1 <= n <= len(tale["sentences"])]
+    if bad:
+        raise UserError(f"That story has sentences 1 to {len(tale['sentences'])}; there is no sentence {bad[0]}.")
     was = StoryStyle.model_validate(old["style"])
-    new_voice = (style.voice_provider, style.voice, style.voice_speed) != (was.voice_provider, was.voice, was.voice_speed)
+    how = lambda x: (x.voice_provider, x.voice, x.voice_speed, x.voice_energy)  # noqa: E731
+    new_voice = how(style) != how(was) or bool(respeak)
     words, text = narration, script
     if not narration and not script:
         words, text = (None, old["script"]) if new_voice and old["generated"] else (old["narration"], old["script"])
@@ -184,7 +191,7 @@ def edit_story(owner: str, platform: str, chat_id: str, ref: str = "latest", *, 
         voice.resolve(style.voice_provider, style.voice)
     videos = [*old["videos"], *(service.resolve_ref(owner, v)[0] for v in add_videos or [])]
     plan = StoryPlan(videos=list(dict.fromkeys(videos)), narration=words, script=text, style=style, seed=old["seed"] + bool(reshuffle), base_clip=clip.id,
-                     replace_shots=sorted(set(replace_shots or [])), wishes=wishes or old.get("wishes", ""))
+                     replace_shots=sorted(set(replace_shots or [])), respeak=sorted(set(respeak or [])), wishes=wishes or old.get("wishes", ""))
     return _start(owner, platform, chat_id, plan, instructions)
 
 
@@ -193,15 +200,38 @@ def summary(clip: Clip, shots: bool = False) -> dict:
     fps = sp["style"]["fps"]
     out = {"story": clip.id, "job": clip.job_id, "title": clip.title, "seconds": round(clip.end - clip.start, 1), "score": clip.score, "settings": sp["style"],
            "videos": sp["videos"], "made": clip.created_at.strftime("%Y-%m-%d %H:%M")}
+    if tale := sp.get("tale"):
+        out |= {"written_by_me": True, "genre": tale["genre"], "topic": tale["topic"], "fictional": tale["fictional"], "marks": (clip.quality or {}).get("scorecard", {}).get("marks")}
     if shots:
         out["shots"] = [{"shot": i + 1, "at": round(x["f0"] / fps, 1), "shows": x["what"], "source": f"{x['video']} {x['src']:.0f}s"} for i, x in enumerate(sp["shots"])]
         out["quality"] = clip.quality
+        if tale:
+            out["sentences"] = [{"sentence": i + 1, "text": x["text"], "delivery": x["delivery"]} for i, x in enumerate(tale["sentences"])]
     return out
 
 
 def list_stories(owner: str, limit: int = 10) -> list[Clip]:
     with session_scope() as s:
         return list(s.scalars(select(Clip).join(Job).where(Job.owner == owner, Job.kind == "story", Clip.path.is_not(None)).order_by(Clip.created_at.desc()).limit(limit)))
+
+
+def library(owner: str) -> dict:
+    """What footage there is, by game."""
+    from tools import visuals
+
+    with session_scope() as s:
+        mine = list(s.scalars(select(Video).where(Video.owner == owner, ~Video.deleted).order_by(Video.created_at.desc()).limit(200)))
+        known = {v.path for v in mine}
+    out: dict[str, list] = {}
+    for v in mine:
+        c = v.card or {}
+        if v.source.startswith("stock:") or (c.get("gameplay") is False):
+            continue
+        out.setdefault(c.get("game") or c.get("folder") or "not looked at yet", []).append(
+            {"video": v.id, "name": v.name, "minutes": round(v.duration / 60, 1), "generated": v.source.startswith("generated:")} | {k: c[k] for k in ("environment", "activities", "look") if c.get(k)})
+    new = [f"{g or '?'}/{p.name}" for p, g in visuals.library_files() if str(p) not in known]
+    why = visuals.problems()
+    return {"footage": out, "new_files_in_library_folder": new[:50], "sources": {o: why.get(o, "ready") for o in get_settings().visual_sources}}
 
 
 def touch_video(video_id: str) -> None:

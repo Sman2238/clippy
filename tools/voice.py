@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 SR = 48000
 LOCAL_DIR = "kokoro-int8-en-v0_19"
 LEXICON = "lexicon-en-us.txt"
+GENRE_VOICES = {"scary": "george", "mystery": "michael", "facts": "sarah", "funny": "bella"}  # local voices; others use the default
 LOCAL_VOICES = {"bella": 1, "nicole": 2, "sarah": 3, "sky": 4, "adam": 5, "michael": 6, "emma": 7, "isabella": 8, "george": 9, "lewis": 10}
 OPENAI_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse")
 CHUNK = 3000  # characters per hosted request
@@ -79,37 +80,71 @@ def resolve(provider: str | None, voice: str | None) -> tuple[str, str]:
     return provider, voice
 
 
-def cache_key(text: str, provider: str, voice: str, speed: float) -> str:
+def cache_key(text: str, provider: str, voice: str, speed: float, delivery: str = "neutral", energy: str = "normal", take: int = 0) -> str:
     """The same words in the same voice are never generated (or paid for) twice."""
-    s = get_settings()
-    model = {"local": LOCAL_DIR, "elevenlabs": s.elevenlabs_model, "openai": s.openai_tts_model}[provider]
-    return hashlib.sha256("\0".join((text, provider, model, voice, f"{speed:g}")).encode()).hexdigest()
+    model = model_name(provider)
+    parts = [text, provider, model, voice, f"{speed:g}"]
+    if (delivery, energy, take) != ("neutral", "normal", 0):
+        parts += [delivery, energy, str(take)]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
 
-def synthesize(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress = None, cancelled: Check = None) -> None:
-    """Write a 48 kHz mono WAV."""
+# How a direction is turned into sound. Local: (tempo, loudness). ElevenLabs: (stability, style). OpenAI: an instruction in words.
+DIRECTIONS = {
+    "neutral": ((1.0, 1.0), (0.5, 0.2), "Tell it like a natural storyteller."),
+    "excited": ((1.07, 1.12), (0.3, 0.55), "Excited, bright, leaning into the key words."),
+    "tense": ((0.95, 0.95), (0.4, 0.45), "Tense and hushed, as if something is about to happen."),
+    "whisper": ((0.92, 0.72), (0.35, 0.5), "Almost whispering, intimate and uneasy."),
+    "funny": ((1.03, 1.04), (0.35, 0.5), "Playful, dry comic timing."),
+    "sad": ((0.92, 0.9), (0.5, 0.4), "Quiet and sad."),
+}
+ENERGY = {"calm": (0.95, 0.12, "Keep it calm."), "normal": (1.0, 0.0, ""), "energetic": (1.05, -0.12, "High energy throughout.")}
+
+
+def direct(provider: str, delivery: str, energy: str, take: int) -> tuple[float, float, dict]:
+    """-> (tempo factor, loudness factor, extra request fields)"""
+    (tempo, gain), (stability, style), words = DIRECTIONS[delivery]
+    faster, steadier, more = ENERGY[energy]
+    if provider == "local":
+        return tempo * faster * (1 + 0.04 * ((-1) ** take) * ((take + 1) // 2) if take else 1), gain, {}  # the local model has no other way to say it differently
+    if provider == "elevenlabs":
+        extra = {"voice_settings": {"stability": round(min(1, max(0.15, stability + steadier)), 2), "similarity_boost": 0.75, "style": style, "use_speaker_boost": True}}
+        return faster, 1.0, extra | ({"seed": 1000 + take} if take else {})
+    return faster, 1.0, {"instructions": " ".join(x for x in (words, more, "Give a different reading than before." if take else "") if x)}
+
+
+def synthesize(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress = None, cancelled: Check = None, *,
+               delivery: str = "neutral", energy: str = "normal", take: int = 0, before: str = "", after: str = "") -> None:
+    """Write a 48 kHz mono WAV. `before` and `after` are the neighbouring sentences, for providers that use them to keep the intonation connected."""
+    tempo, gain, extra = direct(provider, delivery, energy, take) if (delivery, energy, take) != ("neutral", "normal", 0) else (1.0, 1.0, {})
+    speed = min(1.7, max(0.6, speed * tempo))
+    if provider == "elevenlabs":
+        extra |= ({"previous_text": before[-300:]} if before else {}) | ({"next_text": after[:300]} if after else {})
     if not re.search(r"\w", text):
         raise VoiceError("The script has no words to speak.")
     part = out.with_suffix(".part.wav")
     if provider == "local":
         _local(text, part, voice, speed, progress, cancelled)
     else:
-        _hosted(text, part, provider, voice, speed, progress, cancelled)
+        _hosted(text, part, provider, voice, speed, progress, cancelled, extra)
+    if gain != 1:
+        x, rate = read_wav(part)
+        write_wav(part, x * gain, rate)
     part.rename(out)
 
 
 # ---------------------------------------------------------------- hosted
 
-def _request(provider: str, text: str, voice: str) -> bytes:
+def _request(provider: str, text: str, voice: str, extra: dict) -> bytes:
     s = get_settings()
     if provider == "elevenlabs":
         url = f"{s.elevenlabs_base_url}/v1/text-to-speech/{voice}"
         kw = dict(params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": s.elevenlabs_api_key.get_secret_value()},
-                  json={"text": text, "model_id": s.elevenlabs_model})
+                  json={"text": text, "model_id": s.elevenlabs_model} | extra)
     else:
         url = f"{s.openai_base_url}/v1/audio/speech"
         kw = dict(headers={"Authorization": f"Bearer {s.openai_api_key.get_secret_value()}"},
-                  json={"model": s.openai_tts_model, "voice": voice, "input": text, "response_format": "mp3"})
+                  json={"model": s.openai_tts_model, "voice": voice, "input": text, "response_format": "mp3"} | extra)
     try:
         r = httpx.post(url, timeout=180, **kw)
     except httpx.HTTPError as e:
@@ -123,7 +158,7 @@ def _request(provider: str, text: str, voice: str) -> bytes:
     return r.content
 
 
-def _hosted(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress, cancelled: Check) -> None:
+def _hosted(text: str, out: Path, provider: str, voice: str, speed: float, progress: Progress, cancelled: Check, extra: dict | None = None) -> None:
     parts = split_text(text, CHUNK)
     with tempfile.TemporaryDirectory(dir=out.parent) as d:
         audio = []
@@ -131,7 +166,7 @@ def _hosted(text: str, out: Path, provider: str, voice: str, speed: float, progr
             if cancelled and cancelled():
                 raise Cancelled("cancelled")
             raw, wav = Path(d) / "p.mp3", Path(d) / "p.wav"
-            raw.write_bytes(_request(provider, p, voice))
+            raw.write_bytes(_request(provider, p, voice, extra or {}))
             run(["-v", "error", "-i", str(raw), "-af", f"atempo={speed:g}", "-ac", "1", "-ar", str(SR), "-c:a", "pcm_s16le", str(wav)])
             audio.append(read_wav(wav)[0])
             if progress:
@@ -188,6 +223,15 @@ def prepare_local(text: str) -> tuple[str, dict[str, str]]:
     return re.sub(r"[^\W_](?:[\w'%&+:.,\-]*[\w%+])?", one, text), extra
 
 
+_loaded: list = []
+
+
+def _engine(so, cfg):
+    if not _loaded:
+        _loaded.append(so.OfflineTts(cfg))
+    return _loaded[0]
+
+
 def _local(text: str, out: Path, voice: str, speed: float, progress: Progress, cancelled: Check) -> None:
     import sherpa_onnx as so
 
@@ -202,7 +246,7 @@ def _local(text: str, out: Path, voice: str, speed: float, progress: Progress, c
         k = m / LOCAL_DIR
         cfg = so.OfflineTtsConfig(max_num_sentences=1, model=so.OfflineTtsModelConfig(num_threads=detect().threads_per_job, kokoro=so.OfflineTtsKokoroModelConfig(
             model=str(k / "model.int8.onnx"), voices=str(k / "voices.bin"), tokens=str(k / "tokens.txt"), lexicon=",".join(files))))
-        tts = so.OfflineTts(cfg)
+        tts = _engine(so, cfg) if not extra else so.OfflineTts(cfg)
         audio, parts = [], split_text(ready, 220)
         for i, p in enumerate(parts):
             if cancelled and cancelled():
@@ -218,3 +262,8 @@ def _local(text: str, out: Path, voice: str, speed: float, progress: Progress, c
         raw = Path(d) / "raw.wav"
         write_wav(raw, np.concatenate(audio), rate)
         run(["-v", "error", "-i", str(raw), "-ar", str(SR), "-c:a", "pcm_s16le", str(out)])
+
+
+def model_name(provider: str) -> str:
+    s = get_settings()
+    return {"local": LOCAL_DIR, "elevenlabs": s.elevenlabs_model, "openai": s.openai_tts_model}[provider]

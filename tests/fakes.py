@@ -21,6 +21,10 @@ class FakeServers:
             app = web.Application(client_max_size=2**28)
             app.router.add_post("/claude/v1/messages", self.claude)
             app.router.add_post("/v1/text-to-speech/{voice}", self.speech)
+            app.router.add_post("/fal/{model:test/video}", self.generate)
+            app.router.add_get("/fal/req/{i}", self.generated)
+            app.router.add_get("/fal/req/{i}/status", self.generated)
+            app.router.add_get("/v1/videos/search", self.stock)
             app.router.add_post("/v1/audio/speech", self.speech)
             app.router.add_post("/bot{token}/{method}", self.telegram)
             runner = web.AppRunner(app)
@@ -42,6 +46,13 @@ class FakeServers:
         self.story_reviews: list[dict] = []
         self.voice_requests: list[tuple[str, dict, dict]] = []
         self.voice_status = 200
+        self.game = "Roblox"
+        self.drafts: list[dict] = []
+        self.verdicts: list[dict] = []
+        self.written = 0
+        self.video_requests: list[tuple[dict, dict]] = []
+        self.video_errors: dict[int, str] = {}
+        self.stock_queries: list[tuple[str, dict]] = []
         self.raw: list[dict] = []  # complete override responses
         self.updates: list[dict] = []
         self.sent: list[tuple[str, dict]] = []
@@ -96,7 +107,8 @@ class FakeServers:
 
     def _scenenotes(self, body) -> dict:
         n = int(re.search(r"There are (\d+) pictures", self._text(body))[1])
-        return {"scenes": [{"number": i, "what": f"scene {(i - 1) // 5 + 1}", "kind": "gameplay", "interest": 5 + i % 3} for i in range(1, n + 1)]}
+        return {"scenes": [{"number": i, "what": f"scene {(i - 1) // 5 + 1}", "kind": "gameplay", "interest": 5 + i % 3} for i in range(1, n + 1)],
+                "game": self.game, "environment": "a blocky city", "activities": ["running"], "look": "bright and blocky"}
 
     def _storymatch(self, body) -> dict:
         text = self._text(body)
@@ -105,7 +117,43 @@ class FakeServers:
         return {"title": "The Dragon Run", "lines": [{"line": n, "pictures": [pics[(n * 7 + k * 5) % len(pics)] for k in range(4)]} for n in lines]}
 
     def _storyreview(self, body) -> dict:
-        return dict(footage_fit=8, readability=9, replace=[], problem="") | (self.story_reviews.pop(0) if self.story_reviews else {})
+        return dict(footage_fit=8, readability=9, replace=[], problem="", visual_quality=8, editing=9, caption_height=None) | (self.story_reviews.pop(0) if self.story_reviews else {})
+
+    def _draft(self, body) -> dict:
+        """A story with exactly the number of words that was asked for; every call tells a different one."""
+        from tests.game_fixture import story_lines
+
+        n = int(re.search(r"which is (\d+) words", self._text(body))[1])
+        self.written += 1
+        lines = story_lines(n, self.written)
+        beats = ["setup", "build", "reveal", "build", "twist", "punchline"]
+        out = dict(premise=" ".join(lines[1:3]), title=f"Story number {self.written}", description="A server nobody should have joined.", hashtags=["roblox", "#story", "gaming"], fictional="Factual" not in self._text(body)
+                   and "true facts" not in self._text(body), mood="mysterious", look="snowy night, soft light",
+                   sentences=[dict(text=x, show=f"scene for sentence {i + 1}", search=f"snow {i}", beat=beats[min(i, 5)], delivery="tense" if i == 2 else "neutral",
+                                   sound={0: "whoosh", 1: "pop", 4: "impact"}.get(i)) for i, x in enumerate(lines)])
+        return out | (self.drafts.pop(0) if self.drafts else {})
+
+    def _verdict(self, body) -> dict:
+        return dict(story=8, hook=9, doubtful=[], unsafe="", advice="none") | (self.verdicts.pop(0) if self.verdicts else {})
+
+    async def generate(self, req: web.Request) -> web.Response:
+        self.video_requests.append((dict(req.headers), await req.json()))
+        i = len(self.video_requests) - 1
+        base = f"{self.url}/fal/req/{i}"
+        return web.json_response({"status": "IN_QUEUE", "request_id": str(i), "status_url": base + "/status", "response_url": base})
+
+    async def generated(self, req: web.Request) -> web.Response:
+        i = int(req.match_info["i"])
+        if req.path.endswith("/status"):
+            return web.json_response({"status": "COMPLETED"} | ({"error": self.video_errors[i]} if i in self.video_errors else {}))
+        return web.json_response({"video": {"url": f"https://media.example.com/{i}.mp4"}})
+
+    async def stock(self, req: web.Request) -> web.Response:
+        self.stock_queries.append((req.query["query"], dict(req.headers)))
+        k = len(self.stock_queries)
+        return web.json_response({"videos": [{"id": k, "duration": 9, "url": f"https://www.pexels.com/video/{k}/", "user": {"name": f"Artist {k}"},
+                                              "video_files": [{"file_type": "video/mp4", "width": 360, "height": 640, "link": "https://media.example.com/tiny.mp4"},
+                                                              {"file_type": "video/mp4", "width": 1080, "height": 1920, "link": f"https://media.example.com/{k}.mp4"}]}]})
 
     async def speech(self, req: web.Request) -> web.Response:
         """Both hosted voice APIs: answers with a real MP3."""

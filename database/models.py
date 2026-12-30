@@ -39,7 +39,7 @@ class Video(Base):
     owner: Mapped[str] = mapped_column(String(80), index=True)
     name: Mapped[str] = mapped_column(String(300))
     path: Mapped[str] = mapped_column(Text)
-    source: Mapped[str] = mapped_column(Text)  # telegram | discord | url:<host> | server
+    source: Mapped[str] = mapped_column(Text)  # telegram | discord | url:<host> | server | generated:<model> | stock:<library>
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     duration: Mapped[float]
@@ -48,6 +48,8 @@ class Video(Base):
     fps: Mapped[float]
     has_audio: Mapped[bool]
     deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    card: Mapped[dict | None] = mapped_column(JSONB)     # what the footage library knows: game, environment, activities, look, gameplay
+    license: Mapped[dict | None] = mapped_column(JSONB)  # where generated or stock footage came from, its terms and credit line
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     __table_args__ = (UniqueConstraint("owner", "sha256", name="uq_video_owner_sha"),)
 
@@ -68,6 +70,39 @@ class Narration(Base):
     tts_key: Mapped[str | None] = mapped_column(String(64), index=True)  # same text + voice = reuse instead of paying again
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     __table_args__ = (UniqueConstraint("owner", "sha256", name="uq_narration_owner_sha"),)
+
+
+class StoryIdea(Base):
+    """Every story ever written, so that none is told twice."""
+    __tablename__ = "story_ideas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner: Mapped[str] = mapped_column(String(80), index=True)
+    job_id: Mapped[str] = mapped_column(String(12), unique=True)
+    genre: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(200))
+    premise: Mapped[str] = mapped_column(Text)
+    script: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Schedule(Base):
+    """Standing order: so many videos a day, spread over the given hours."""
+    __tablename__ = "schedules"
+    id: Mapped[str] = mapped_column(String(12), primary_key=True, default=new_id)
+    owner: Mapped[str] = mapped_column(String(80), index=True)
+    platform: Mapped[str] = mapped_column(String(20))
+    chat_id: Mapped[str] = mapped_column(String(40))
+    per_day: Mapped[int]
+    genres: Mapped[list] = mapped_column(JSONB)
+    topic: Mapped[str] = mapped_column(Text, default="", server_default="")
+    seconds: Mapped[int]
+    first_hour: Mapped[int]
+    last_hour: Mapped[int]
+    timezone: Mapped[str] = mapped_column(String(60))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    made: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_slot: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class Analysis(Base):

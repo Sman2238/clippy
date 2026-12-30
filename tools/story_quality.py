@@ -1,6 +1,7 @@
 """Checks a finished story video: sync, sound, captions, black or frozen pictures, pacing. Findings name the shots to replace."""
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -40,6 +41,10 @@ class StoryReport(BaseModel):
     true_peak_db: float | None = None
     longest_silence: float = 0
     pacing: dict = {}
+    sound: dict = {}
+    words_per_second: float | None = None
+    pitch_variation: float | None = None  # semitones; a flat, robotic reading stays under about 2
+    mumbled: list[int] = []               # 0-based sentences that a second listen could not make out
 
     @property
     def score(self) -> float:
@@ -69,6 +74,75 @@ def _offset(a: np.ndarray, b: np.ndarray, rate: int = 16000, reach: float = 0.6)
     return max(lags, key=lambda k: float(np.dot(x[max(0, -k): n - max(0, k)], y[max(0, k): n - max(0, -k)]))) / 200
 
 
+def pitch_variation(x: np.ndarray, rate: int = 16000) -> float | None:
+    """Standard deviation of the voice's pitch in semitones."""
+    n, hop = int(0.04 * rate), int(0.02 * rate)
+    f = np.lib.stride_tricks.sliding_window_view(x, n)[::hop]
+    loud = np.sqrt((f**2).mean(1))
+    f = f[loud > 0.25 * np.percentile(loud, 90)]
+    if len(f) < 40:
+        return None
+    spec = np.fft.rfft((f - f.mean(1, keepdims=True)) * np.hanning(n), 2 * n)
+    ac = np.fft.irfft(np.abs(spec) ** 2)[:, :n]
+    lo, hi = rate // 350, rate // 70
+    peak = ac[:, lo:hi].argmax(1) + lo
+    clear = ac[np.arange(len(ac)), peak] > 0.45 * ac[:, 0]
+    if clear.sum() < 30:
+        return None
+    st = 12 * np.log2(rate / peak[clear])
+    st = st[np.abs(st - np.median(st)) < 9]  # octave errors
+    return round(float(st.std()), 2)
+
+
+def mumbled(sentences: list[str], heard: list[Word], words: list[Word]) -> list[int]:
+    out, i = [], 0
+    for k, text in enumerate(sentences):
+        n = sum(bool(re.search(r"\w", t)) for t in text.split())
+        mine = words[i: i + n]
+        i += n
+        if mine:
+            got = " ".join(w.text for w in heard if mine[0].start - 0.15 <= (w.start + w.end) / 2 <= mine[-1].end + 0.15)
+            if word_error_rate(text, got) > 0.45:
+                out.append(k)
+    return out
+
+
+CATEGORIES = ("story", "hook", "narration", "audio_mix", "caption_sync", "caption_look", "relevance", "visuals", "editing", "overall")
+NAMES = {"story": "story", "hook": "opening hook", "narration": "narration", "audio_mix": "audio mix", "caption_sync": "caption timing", "caption_look": "caption look",
+         "relevance": "footage fit", "visuals": "picture quality", "editing": "editing and pacing", "overall": "overall"}
+
+
+def scorecard(rep: StoryReport, opinion, tale, minimum: float) -> dict:
+    """Ten marks out of ten. What can be measured is measured; the rest is Claude's judgement of the script and of one picture per shot.
+    A category nobody could judge has no mark, and a video with a missing mark has not passed."""
+    codes = {i.code for i in rep.issues}
+
+    def less(*steps: tuple[bool, float]) -> float:
+        return max(1.0, round(10 - sum(p for hit, p in steps if hit), 1))
+
+    wps, pv, wer = rep.words_per_second or 0, rep.pitch_variation, rep.caption_wer
+    m: dict[str, float | None] = dict.fromkeys(CATEGORIES)
+    if tale:
+        m["story"], m["hook"] = tale.scores.get("story"), tale.scores.get("hook")
+    m["narration"] = less((wps > 4.2 or wps < 1.8, 2.5), (4.2 >= wps > 3.8, 1), (pv is not None and pv < 1.2, 3), (pv is not None and 1.2 <= pv < 2, 1.5), (bool(wer) and wer > 0.12, 1),
+                          (bool(wer) and wer > 0.25, 2), (bool(rep.mumbled), 1.5 + 0.5 * len(rep.mumbled)), ("dead_air" in codes, 2))
+    lead = rep.sound.get("music_below_voice_db")
+    m["audio_mix"] = less(("loudness" in codes, 3), (rep.loudness_lufs is not None and abs(rep.loudness_lufs - TARGET_LUFS) > 1.2, 1), ("clipping" in codes, 4),
+                          (rep.true_peak_db is not None and rep.true_peak_db > -1, 2.5), (lead is not None and lead < 11, 3), ("dead_air" in codes, 1.5))
+    err = rep.caption_error or 0
+    m["caption_sync"] = less(("audio_shift" in codes, 5), (err > 0.1, 4), (0.1 >= err > 0.07, 1.5), ("captions_missing" in codes, 5), ("caption_mismatch" in codes, 3))
+    if opinion:
+        clamp = lambda v: float(min(10, max(1, v)))  # noqa: E731
+        m["caption_look"], m["relevance"] = clamp(opinion.readability), clamp(opinion.footage_fit)
+        m["visuals"] = clamp(min(opinion.visual_quality, 4 if codes & {"black_frames", "size"} else 10))
+        m["editing"] = clamp(opinion.editing - 1.5 * bool(codes & {"pacing", "invisible_cuts"}))
+    known = [v for k, v in m.items() if v is not None and k != "overall"]
+    m["overall"] = round(min(sum(known) / len(known), min(known) + 1.5), 1)
+    needed = [k for k in CATEGORIES if tale or k not in ("story", "hook")]
+    return {"marks": m, "minimum": minimum, "below": [k for k in needed if m[k] is not None and m[k] < minimum], "unrated": [k for k in needed if m[k] is None],
+            "passed": all(m[k] is not None and m[k] >= minimum for k in needed)}
+
+
 def _visible(clip: Path, spec: StorySpec, files: list[Path]) -> float | None:
     """Share of sampled words that really are in the picture: the finished frame is compared with the same frame before captions."""
     plan = story_captions.schedule(spec.words, spec.frames, spec.style)
@@ -95,6 +169,8 @@ def _visible(clip: Path, spec: StorySpec, files: list[Path]) -> float | None:
 
 def check(clip: Path, spec: StorySpec, files: list[Path], narration: Path, workdir: Path, cancelled: Check = None) -> StoryReport:
     rep = StoryReport()
+    if (workdir / "sound.json").exists():
+        rep.sound = json.loads((workdir / "sound.json").read_text())
     st, seconds = spec.style, spec.frames / spec.style.fps
 
     def issue(code: str, detail: str, penalty: float, shots: list[int] | None = None) -> None:
@@ -121,11 +197,15 @@ def check(clip: Path, spec: StorySpec, files: list[Path], narration: Path, workd
         issue("loudness", f"{rep.loudness_lufs} LUFS (target {TARGET_LUFS:g})", 1.5)
     if rep.true_peak_db is not None and rep.true_peak_db > 0:
         issue("clipping", f"peak {rep.true_peak_db} dBFS", 1.5)
+    elif rep.true_peak_db is not None and rep.true_peak_db > -0.9:
+        issue("peak", f"peak {rep.true_peak_db} dBFS (limit -1)", 0.5)
 
     a16, b16 = workdir / "qc-voice.wav", workdir / "qc-final.wav"
     extract_wav(narration, a16, cancelled=cancelled)
     extract_wav(clip, b16, cancelled=cancelled)
     voice, final = load_wav(a16), load_wav(b16)
+    rep.pitch_variation = pitch_variation(voice)
+    rep.words_per_second = round(len(spec.words) / max(0.5, spec.words[-1].end - spec.words[0].start), 2) if spec.words else None
     rep.audio_offset = round(_offset(voice, final), 3)
     if abs(rep.audio_offset) > 0.04:
         issue("audio_shift", f"the sound is {rep.audio_offset * 1000:.0f} ms off the captions", 3)
@@ -144,6 +224,8 @@ def check(clip: Path, spec: StorySpec, files: list[Path], narration: Path, workd
         if get_settings().qc_retranscribe:
             heard, _ = transcribe(final, get_settings().whisper_language, cancelled=cancelled)
             rep.caption_wer = round(word_error_rate(" ".join(w.text for w in spec.words), " ".join(w.text for w in heard)), 3)
+            if spec.tale:
+                rep.mumbled = mumbled([x.text for x in spec.tale.sentences], heard, spec.words)
             if rep.caption_wer > 0.3:
                 issue("caption_mismatch", f"{rep.caption_wer:.0%} of the caption words differ from a second listen", min(3, rep.caption_wer * 4))
     a16.unlink()

@@ -27,6 +27,10 @@ class SceneNote(BaseModel):
 
 class SceneNotes(BaseModel):
     scenes: list[SceneNote]
+    game: str = Field(description="The game that is shown, e.g. Minecraft or Roblox; empty if none or unsure")
+    environment: str = Field(description="Where it plays, 2 to 6 words")
+    activities: list[str] = Field(description="Up to 5 things that happen: building, racing, fighting…")
+    look: str = Field(description="Visual character, 2 to 6 words: bright blocky, dark foggy…")
 
 
 class LineMatch(BaseModel):
@@ -44,6 +48,9 @@ class StoryReview(BaseModel):
     readability: int = Field(description="0-10: can the captions be read at a glance?")
     replace: list[int] = Field(description="Numbers of shots that hurt the video: menus, loading or pause screens, a streamer's webcam, nearly empty "
                                "pictures, or footage that contradicts the words. Empty if all are fine")
+    visual_quality: int = Field(description="0-10: sharp, well framed, consistent pictures without glitches, artefacts, black or broken frames")
+    editing: int = Field(description="0-10: do the cuts, the order of shots and the rhythm serve the story, without repetition?")
+    caption_height: int | None = Field(description="If captions hide something important in many shots: a better height for them, 25 (high) to 72 (low) percent from the top. Otherwise null")
     problem: str = Field(description="The most important remaining weakness in one sentence, or an empty string")
 
 
@@ -67,11 +74,13 @@ def _image(jpeg: bytes) -> dict:
     return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}
 
 
-def describe(llm: LLM, sheets: list[bytes], count: int, effort: str) -> list[dict]:
-    """One note per moment, in order."""
+def describe(llm: LLM, sheets: list[bytes], count: int, effort: str) -> dict:
+    """-> {"v": one note per moment, in order, "card": the library entry}"""
     r = llm.structured("footage", DESCRIBE, [*(_image(s) for s in sheets), {"type": "text", "text": f"There are {count} pictures, numbered 1 to {count}."}], SceneNotes, effort=effort)
     by = {n.number: n for n in r.scenes}
-    return [{"what": by[i].what[:120], "kind": by[i].kind, "interest": min(10, max(0, by[i].interest))} if i in by else {} for i in range(1, count + 1)]
+    notes = [{"what": by[i].what[:120], "kind": by[i].kind, "interest": min(10, max(0, by[i].interest))} if i in by else {} for i in range(1, count + 1)]
+    play = sum(n.kind == "gameplay" for n in r.scenes) > 0.3 * max(1, len(r.scenes))
+    return {"v": notes, "card": {"game": r.game[:60], "environment": r.environment[:80], "activities": [a[:40] for a in r.activities[:5]], "look": r.look[:80], "gameplay": play}}
 
 
 def match(llm: LLM, lines: list[Line], moments: list[Moment], wishes: str = "", rules: str = "") -> tuple[str, dict[int, list[int]]]:
