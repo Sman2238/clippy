@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from sqlalchemy import select, update
 
-from agent import creator, memory, service, story_service
+from agent import creator, director, memory, service, story_service
 from agent.llm import LLMError, check_daily_budget, record_cost
 from config.settings import get_settings
 from database.models import Clip, Job, Narration, Video
@@ -19,6 +19,7 @@ from tools.ffmpeg import MediaError, extract_wav, load_wav
 from tools.narration import RATE, read_wav, write_wav
 from tools.speech import transcribe, word_error_rate
 from tools.story_specs import Moment, Sentence, Tale
+from workers.filming import Filming
 
 log = logging.getLogger(__name__)
 GAP = {"reveal": 0.42, "twist": 0.45, "punchline": 0.4}  # a breath before the sentence that matters; other sentences follow after 0.2 s
@@ -26,7 +27,7 @@ MAX_STUDIED = 10
 STYLE = {"roblox": "original toy-like blocky 3D game world, smooth plastic characters", "minecraft": "original voxel world made of cubes, soft light"}
 
 
-class Studio:
+class Studio(Filming):
     """Mixin for StoryRunner."""
 
     # ------------------------------------------------ story
@@ -38,10 +39,19 @@ class Studio:
         st = self.plan.style
         provider, name = voice.resolve(st.voice_provider, st.voice or self.genre_voice())
         pace = self.state.get("words_per_second") or creator.WORDS_PER_SECOND[provider] * st.voice_speed
-        tale = creator.write(self.llm, self.plan.brief, pace, memory.rules_text(self.job.owner), report)
+        tale = creator.write(self.llm, self.plan.brief, pace, memory.rules_text(self.job.owner), report, director.NOTE if self.sources_in_order()[0] == "scenes" else "")
         creator.remember(self.job.owner, self.job.id, tale)
         self.checkpoint(tale=tale.model_dump())
         return tale
+
+    def _asked(self, origin: str) -> bool:
+        wanted = self.plan.brief.visuals if self.plan.brief else None
+        return not wanted or origin in wanted
+
+    def sources_in_order(self) -> list[str]:
+        """The sources that can be used now, first choice first."""
+        why = visuals.problems()
+        return [o for o in get_settings().visual_sources if self._asked(o) and o not in why] or [""]
 
     def genre_voice(self) -> str | None:
         """Each genre has its own local narrator unless the user chose one."""
@@ -147,7 +157,7 @@ class Studio:
             return p["videos"], {int(k): v for k, v in p["made_for"].items()}
         s = get_settings()
         why = visuals.problems()
-        order = [o for o in s.visual_sources if not self.plan.brief.visuals or o in self.plan.brief.visuals]
+        order = [o for o in s.visual_sources if self._asked(o)]
         game = visuals.game_of(tale.genre, tale.topic)
         videos: list[str] = []
         made_for: dict[int, list[str]] = {}
@@ -161,7 +171,7 @@ class Studio:
                 why["stock"] = f"stock libraries have no {game.title()} gameplay"
                 continue
             try:
-                found = {"generated": self._generated, "library": self._library, "stock": self._stock}[origin](tale, seconds, seconds * 1.15 - got, game, made_for)
+                found = {"scenes": self._scenes, "generated": self._generated, "library": self._library, "stock": self._stock}[origin](tale, seconds, seconds * 1.15 - got, game, made_for)
             except (visuals.VisualError, LLMError) as e:
                 log.warning("job %s: %s pictures: %s", self.job.id, origin, e)
                 why[origin] = str(e)
@@ -174,10 +184,12 @@ class Studio:
                     got += usable
                     origins[origin] = origins.get(origin, 0) + 1
             self.guard()
+            if origin == "scenes" and found:  # a picture for every sentence: nothing else is needed
+                break
         if got < min(8, seconds * 0.4):
             raise MediaError("I have the story, but no suitable pictures for it, so I did not make a video. " + "; ".join(why.get(o, f"{o}: not enough") for o in order)
                              + f". Send me {game.title() + ' ' if game else ''}gameplay you recorded (it stays in your library), or set up one of these sources. The story is kept: /retry {self.job.id}")
-        tale.origins = origins
+        tale.origins = tale.origins if tale.board and tale.spots else origins
         self.checkpoint(tale=tale.model_dump(), pictures={"videos": videos, "made_for": {str(k): v for k, v in made_for.items()}})
         return videos, made_for
 
@@ -264,7 +276,7 @@ class Studio:
                 with session_scope() as s:
                     s.execute(update(Video).where(Video.id == v.id, Video.card.is_(None)).values(card={"folder": folder}))
         with session_scope() as s:
-            all_ = list(s.scalars(select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("stock:%"))))
+            all_ = list(s.scalars(select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("stock:%"), ~Video.source.like("scenes:%"))))
         ordered = {o.get("video") for o in self.state.get("orders", {}).values()}  # made for this very video: not library footage
         used = self._usage()
         ranked = sorted(((f, -used.get(v.id, 0), v.created_at, v) for v in all_ if v.id not in ordered and Path(v.path).exists() and (f := visuals.fits(v.card, v.name, game))), key=lambda x: x[:3], reverse=True)

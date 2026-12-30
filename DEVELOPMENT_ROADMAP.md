@@ -16,10 +16,12 @@
 | 12 Deployment | installer, reboot, crash restart, backup and restore tested under systemd in a container | |
 | 13 Gaming Story Mode | done with real local voice, alignment and rendering on synthetic gameplay | `test_story*.py`, `test_processes.py` |
 | 14 Autonomous videos | done; Claude, Kling, fal.ai, Pexels and hosted voices only against local stand-ins | `test_creator*.py`, `test_processes.py` |
+| 15 3D scenes | done with the real renderer; Claude's directing only against a stand-in, browser download in the installer untested | `test_scenes.py` |
 
 ## TODO
 
 - [ ] Install on the real server; send one real podcast through and tune prompts on the result
+- [ ] 3D scenes: run the installer's browser step on the real server, note the speed, judge scenes that Claude directed itself
 - [ ] First autonomous videos with real gameplay and a real Claude key; judge scripts and marks by eye
 - [ ] ElevenLabs: add key and voice when wanted, listen to the delivery settings
 - [ ] Kling: add API key, balance and budget (paid, needs the user's decision), make one real video, judge the pictures

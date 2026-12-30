@@ -26,6 +26,22 @@ sudo /opt/auto-clipper/deploy/install.sh --yes
 The installer shows the inspection report and asks before changing anything. It installs only packages that are missing, never upgrades or restarts
 others, and refuses to continue if `/opt/auto-clipper` or ports 5440/6390 belong to something else. Run it again to update; settings and data stay.
 
+For the 3D scenes it also downloads a headless Chromium (about 280 MB on disk, into `/opt/auto-clipper/models/browser`) and the system libraries it needs, then draws a test scene.
+If that fails you get a warning and everything else works. An `.env` from an earlier version keeps its old `VISUAL_SOURCES`; put `scenes` in front:
+
+```bash
+sudo sed -i 's/^VISUAL_SOURCES=.*/VISUAL_SOURCES=scenes,library,stock,generated/' /opt/auto-clipper/.env
+```
+```bash
+sudo systemctl restart auto-clipper-worker auto-clipper-telegram
+```
+
+Check it at any time:
+
+```bash
+cd /opt/auto-clipper && sudo -u autoclipper .venv/bin/python -m tools.scenes
+```
+
 ## Services
 
 | Unit | Role |

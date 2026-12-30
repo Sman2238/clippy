@@ -1,4 +1,4 @@
-"""Pictures for autonomous videos: generated clips, the user's own footage library, and licensed stock. Nothing else is ever fetched."""
+"""Pictures for autonomous videos: animated scenes (tools/scenes.py), generated clips, the user's own footage library, and licensed stock. Nothing else is ever fetched."""
 from __future__ import annotations
 
 import logging
@@ -34,7 +34,11 @@ class VisualError(MediaError):
 
 def problems() -> dict[str, str]:
     """Why a source cannot be used right now. Sources that work are missing here."""
+    from tools import scenes
+
     s, out = get_settings(), {}
+    if why := scenes.problem():
+        out["scenes"] = why
     if s.kling_api_key:
         if not kling_price():
             out["generated"] = f"{s.kling_model} has no {s.kling_resolution} (KLING_RESOLUTION)"

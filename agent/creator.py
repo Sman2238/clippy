@@ -103,7 +103,7 @@ def _check(d: Draft, words: int, old: list[StoryIdea], facts: bool) -> list[str]
     return out
 
 
-def write(llm: LLM, brief: Brief, words_per_second: float, rules: str = "", progress=lambda f: None) -> Tale:
+def write(llm: LLM, brief: Brief, words_per_second: float, rules: str = "", progress=lambda f: None, studio: str = "") -> Tale:
     """The best script within the allowed number of attempts, with the editor's scores attached."""
     s = get_settings()
     words, facts = max(20, round(brief.seconds * words_per_second)), brief.genre == "facts"
@@ -111,7 +111,7 @@ def write(llm: LLM, brief: Brief, words_per_second: float, rules: str = "", prog
     told = "\n".join(f"- {o.title}: {o.premise}" for o in old) or "- (none yet)"
     task = (f"Write {NAMES[brief.genre]}." + (f"\n<request>\n{brief.topic}\n</request>" if brief.topic else " Choose the subject yourself.")
             + f"\nLength: {brief.seconds} seconds spoken, which is {words} words in total. Count them.\n\n<earlier_stories>\n{told}\n</earlier_stories>"
-            + (f"\n\n<standing_rules>\n{rules}\n</standing_rules>" if rules else ""))
+            + (f"\n\n<standing_rules>\n{rules}\n</standing_rules>" if rules else "") + (f"\n\n{studio}" if studio else ""))
     best: tuple[float, Draft, Verdict] | None = None
     feedback, clean = "", False
     for attempt in range(1 + s.script_rewrites):

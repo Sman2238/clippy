@@ -42,11 +42,11 @@ def _create(ctx: Context, a: CreateStoryArgs):
 class EditStoryArgs(Args):
     story: str = Field("latest", description="Story id or 'latest'")
     settings: StorySettings | None = Field(None, description="Only what changes. Relative wishes ('bigger', 'faster') are relative to the story's current settings")
-    replace_shots: list[int] | None = Field(None, description="Numbers of shots that need different footage; see story_details")
-    add_videos: list[str] | None = None
+    replace_shots: list[int] | None = Field(None, description="Numbers of shots that need a different picture; see story_details. 3D scenes are made anew as described in wishes")
+    add_videos: list[str] | None = Field(None, description="The user's own footage to use instead, for replace_shots or the whole story")
     narration: str | None = None
     script: str | None = Field(None, description="A new script, read out by the generated voice")
-    reshuffle: bool = Field(False, description="Choose all footage anew")
+    reshuffle: bool = Field(False, description="Choose all footage anew, or make all 3D scenes anew")
     respeak: list[int] | None = Field(None, description="Numbers of sentences to record again in another reading; see story_details. Only for stories written by create_video")
     wishes: str | None = Field(None, description="New guidance on what footage to show")
 
@@ -79,7 +79,7 @@ class CreateVideoArgs(Args):
     topic: str | None = Field(None, description="What it should be about, in the user's words; unset = invent freely")
     seconds: int | None = Field(None, ge=10, le=180, description="Length; default 45")
     count: int = Field(1, ge=1, le=autopilot.MAX_AT_ONCE, description="How many different videos")
-    visuals: list[Origin] | None = Field(None, description="Only if the user asks for a particular source: generated (AI clips, also when they say Kling), library (own gameplay), stock (licensed)")
+    visuals: list[Origin] | None = Field(None, description="Only if the user asks for a particular source: scenes (3D animation made here, free, the default), generated (AI clips, also when they say Kling), library (own gameplay), stock (licensed)")
     settings: StorySettings | None = None
 
 

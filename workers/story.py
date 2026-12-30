@@ -23,10 +23,13 @@ from tools.ffmpeg import MediaError, MediaInfo, extract_wav, load_wav, read_fram
 from tools.files import check_disk
 from tools.specs import Word
 from tools.story_specs import Moment, Shot, StoryPlan, StorySpec
+from tools.visuals import VisualError
+from workers.filming import sentence_at
 from workers.pipeline import Runner
 from workers.studio import Studio, text_of
 
 log = logging.getLogger(__name__)
+SCENE_CROPS = ((1.0, 0.5), (1.14, 0.5), (1.05, 0.48), (1.2, 0.51))
 STAGES = {"ingest": (0, 2), "write": (2, 8), "voice": (8, 16), "words": (16, 24), "visuals": (24, 40), "footage": (40, 54), "match": (54, 60), "render": (60, 90), "check": (90, 100)}
 
 
@@ -107,7 +110,7 @@ class StoryRunner(Studio, Runner):
         """What is in one recording. Cached per file, so the same footage is only looked at once."""
         src = story_render.Source(Path(v.path), MediaInfo(v.duration, v.width, v.height, v.fps, v.has_audio, "", v.size_bytes))
         data = self.cached("footage:v1", lambda: footage.analyse(src.path, src.info, self.dir, lambda f: tell(f * 0.7), self.cancelled), v.sha256)
-        if v.source.startswith(("generated:", "stock:")):  # made or searched for a known scene
+        if v.source.startswith(("generated:", "stock:", "scenes:")):  # made or searched for a known scene
             what = (v.card or {}).get("what", "")
             return footage.to_moments(v.id, data, [{"what": what, "kind": "gameplay", "interest": 6}] * len(data["moments"]))
         notes = None
@@ -132,8 +135,9 @@ class StoryRunner(Studio, Runner):
             tell = self.progress("footage", f"studying footage {i + 1} of {len(self.videos)}" if len(self.videos) > 1 else "studying the footage")
             out += self.study(v, lambda f, i=i, tell=tell: tell((i + f) / len(self.videos)))
             self.guard()
+        whats = self.shown(self.tale) if self.tale else []
         for k, (video, a, b) in (self.tale.spots if self.tale else {}).items():  # say what each part of a generated clip was made to show
-            out = [m.model_copy(update={"what": self.tale.sentences[k].show[:200]}) if m.video == video and a <= m.t < b else m for m in out]
+            out = [m.model_copy(update={"what": whats[k]}) if m.video == video and a <= m.t < b else m for m in out]
         if not out:
             raise MediaError("I found no usable picture in the footage.")
         return out
@@ -160,7 +164,7 @@ class StoryRunner(Studio, Runner):
             banned += [self.span(base.shots[i - 1]) for i in p.replace_shots]
         tale, seconds = self.tale, frames / st.fps
         when = self.when = timeline.spans(tale.sentences, words, seconds) if tale else []
-        if tale and (not base or same_footage):  # after "choose other footage" the generated clips are ordinary material
+        if tale and (not base or same_footage or tale.board):  # after "choose other footage" the generated clips are ordinary material
             self.spots = {k: v for k, v in tale.spots.items() if v[0] in self.videos}
         wanted: dict[int, list[int]] = self.made_for_lines(tale, when, self.made_for, moments) if tale else {}
         self.tied = set(wanted)
@@ -178,7 +182,7 @@ class StoryRunner(Studio, Runner):
         self.wanted, self.lines, self.cuts = wanted, lines, cuts
         shots = self.assign(moments, banned, keep)
         for _ in range(3):  # look at the chosen footage before rendering: black and frozen stretches go
-            dull = [i for i in story_quality.dull_shots(shots, self.sources, st.fps, self.cancelled) if i not in keep]
+            dull = [i for i in story_quality.dull_shots(shots, self.sources, st.fps, self.cancelled) if i not in keep and not self.is_scene(shots[i])]
             self.guard()
             if not dull:
                 break
@@ -195,8 +199,12 @@ class StoryRunner(Studio, Runner):
 
     def assign(self, moments: list[Moment], banned: list, keep: dict[int, Shot]) -> list[Shot]:
         if self.spots:
-            keep = timeline.follow(self.cuts, self.plan.style.fps, self.when, self.spots, banned, [x.show for x in self.tale.sentences]) | keep
+            scenes = bool(self.tale.board)  # composed to the edge: closer crops would cut something off, and a poor scene is made anew instead of ruled out
+            keep = timeline.follow(self.cuts, self.plan.style.fps, self.when, self.spots, [] if scenes else banned, self.shown(self.tale), *([SCENE_CROPS] if scenes else [])) | keep
         return timeline.assign(self.cuts, self.plan.style.fps, self.lines, moments, self.wanted, {k: v.duration for k, v in self.videos.items()}, self.plan.seed, banned, keep, self.seen_before(), self.tied)
+
+    def is_scene(self, s: Shot) -> bool:
+        return self.videos[s.video].source.startswith("scenes:")
 
     def span(self, s: Shot) -> tuple[str, float, float]:
         return s.video, s.src, round(s.src + (s.f1 - s.f0) / self.plan.style.fps, 3)
@@ -259,7 +267,15 @@ class StoryRunner(Studio, Runner):
                 break
             if style:
                 change["style"] = spec.style.model_copy(update=style)
-            if bad:
+            if spec.tale and spec.tale.board and any(self.is_scene(spec.shots[i]) for i in bad):
+                try:
+                    redone, moments = self.film_again(spec, bad, opinion.problem if opinion else "", attempt)
+                    change |= redone
+                except (LLMError, VisualError) as e:
+                    log.warning("job %s: scenes stay as they are: %s", self.job.id, e)
+                    if not (shift or style):
+                        break
+            elif bad:
                 change["banned"] = [*spec.banned, *(self.span(spec.shots[i]) for i in bad)]
                 self.cuts = [s.f0 for s in spec.shots] + [spec.frames]
                 fresh = self.assign(moments, change["banned"], {i: s for i, s in enumerate(spec.shots) if i not in bad})
@@ -269,6 +285,19 @@ class StoryRunner(Studio, Runner):
             log.info("job %s: score %.1f, replacing shots %s, moving captions %.3f s, style %s", self.job.id, score, [i + 1 for i in bad], shift, style)
             spec = spec.model_copy(update=change)
         return best
+
+    def film_again(self, spec: StorySpec, bad: list[int], why: str, attempt: int) -> tuple[dict, list[Moment]]:
+        """New scenes for the sentences whose shots do not work; everything else stays. -> (changes to the spec, moments)"""
+        fps, before, files = spec.style.fps, self.videos, self.sources
+        self.when, self.tale = timeline.spans(spec.tale.sentences, spec.words, spec.frames / fps), spec.tale.model_copy(deep=True)
+        self.stage_scenes(self.tale, sorted({sentence_at(self.when, spec.shots[i], fps) for i in bad}), f"A viewer said about the finished video: {why}" if why else "", f"board{attempt}")
+        film = self.film(self.tale, self.when)
+        self.gather([film.id, *(x for x in spec.videos if not self.videos[x].source.startswith("scenes:"))])
+        self.spots, moments, mine = {k: x for k, x in self.tale.spots.items() if x[0] in self.videos}, self.survey(), list(self.videos)
+        self.cuts = [s.f0 for s in spec.shots] + [spec.frames]
+        fresh = self.assign(moments, spec.banned, {i: s for i, s in enumerate(spec.shots) if s.video in self.videos and i not in bad})
+        self.videos, self.sources = before | self.videos, files | self.sources  # the earlier version may still win
+        return {"tale": self.tale, "videos": mine, "shots": [n.model_copy(update={"move": o.move, "enter": o.enter}) for n, o in zip(fresh, spec.shots)]}, moments
 
     def work(self) -> str:
         self.notes: dict[str, str] = {}
@@ -287,8 +316,9 @@ class StoryRunner(Studio, Runner):
             if not st.music and "music" not in memory.story_preferences(self.job.owner):
                 st.music = f"mood:{self.tale.mood}"
         else:
-            self.gather(p.videos)
             self.tale = base.tale if base and p.script == base.script else None
+            if not (self.tale and self.tale.board):
+                self.gather(p.videos)
             for i in p.respeak if self.tale else []:
                 self.tale.sentences[i - 1].take += 2  # the odd takes belong to the automatic second try
         n = self.speak()
@@ -298,6 +328,8 @@ class StoryRunner(Studio, Runner):
         if p.brief:
             refs, self.made_for = self.find_pictures(self.tale, frames / st.fps, timeline.spans(self.tale.sentences, words, frames / st.fps))
             self.gather(refs)
+        elif self.tale and self.tale.board:
+            self.gather(self.restage(self.tale, base, timeline.spans(self.tale.sentences, words, frames / st.fps), [v for v in p.videos if v not in base.videos]))
         self.wanted, self.lines = {}, timeline.phrases(words)
         moments = self.survey()
         spec = self.arrange(words, frames, moments, base)
@@ -313,7 +345,7 @@ class StoryRunner(Studio, Runner):
         folder.mkdir(parents=True, exist_ok=True)
         final = folder / f"{re.sub(r'[^A-Za-z0-9]+', '-', spec.title).strip('-')[:60] or 'story'}.mp4"
         shutil.move(file, final)
-        project = {"story": spec.model_dump(), "narration_file": n.path, "video_files": {k: {"name": v.name, "path": v.path, "sha256": v.sha256} for k, v in self.videos.items()},
+        project = {"story": spec.model_dump(), "narration_file": n.path, "video_files": {k: {"name": v.name, "path": v.path, "sha256": v.sha256} for k, v in self.videos.items() if k in spec.videos},
                    "score": score, "quality": quality, "made_on": {"encoder": detect().video_encoder}}
         final.with_suffix(".project.json").write_text(json.dumps(project, indent=1, default=str), encoding="utf-8")
         values = dict(title=spec.title, start=0.0, end=spec.frames / spec.style.fps, candidate={}, spec={"story": spec.model_dump()}, path=str(final), size_bytes=final.stat().st_size,
@@ -351,7 +383,7 @@ class StoryRunner(Studio, Runner):
             text += f" Weakest point: {quality['review']['problem']}"
         if spec.tale:
             t = spec.tale
-            made = {"generated": "generated clips", "library": "videos from your library", "stock": "licensed stock clips"}
+            made = {"scenes": "animated 3D scenes made for it", "generated": "generated clips", "library": "videos from your library", "stock": "licensed stock clips"}
             text += "\nPictures: " + ", ".join(f"{n} {made[k]}" for k, n in t.origins.items()) + "." if t.origins else ""
             text += "\nThis is an invented story." if t.fictional else "\nThese are meant as facts. They were checked by a second AI reading, not against sources: please verify them before you post."
             text += f"\n\nTo paste under the video:\n{t.title}\n{creator.caption(t)}"

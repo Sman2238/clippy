@@ -28,12 +28,13 @@ Estimated for `CLAUDE_MODEL=claude-opus-5-6`, not measured with real keys. The b
 |---|---|
 | Script and critical second reading, 1-4 rounds | $0.05-0.30 |
 | Looking at new footage (once per recording), matching, review | $0.10-0.40 |
-| Local voice, music, effects, rendering | free |
+| Describing the 3D scenes, about 20 per minute | $0.10-0.25 |
+| Filming the 3D scenes; local voice, music, effects, rendering | free |
 | Optional ElevenLabs voice, about 700 characters | about $0.21 at the assumed $0.30 per 1000 characters |
 | Optional Kling clips (`kling-3.0`) | about $4.50 at 720p, $6 at 1080p, at most `VISUAL_BUDGET_USD` per video |
 
 All of it counts against `DAILY_BUDGET_USD`. One video a day is roughly $5-20 a month without generated clips.
-On 4 CPU cores a 45-second video took about 4-5 minutes in testing.
+On 4 CPU cores a 32-second video with 3D scenes took about 4 minutes in testing, of which filming was 38 seconds.
 
 ## Time, on 4 CPU cores without a GPU
 

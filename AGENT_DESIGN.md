@@ -8,6 +8,7 @@ Claude is used where judgment is needed and nowhere else. Default model `claude-
 | Selection | numbered transcript with measured markers (loud, motion, unfinished) | sentence ranges with four scores | medium |
 | Ranking | full text of every shortlisted clip, side by side | order, duplicates | medium |
 | Review | 4 frames of the rendered clip, transcript with neighbours, measurements | five scores and concrete fixes | `CLAUDE_REVIEW_EFFORT` (low) |
+| Scenes (`agent/director.py`) | the script, the cast so far; for a correction the rejected scenes and why | cast and one scene per sentence, in words from fixed lists | medium |
 
 **Loop.** The model reasons, requests tools, sees the results, continues; at most `AGENT_MAX_TURNS` rounds. Tools run only when the reply finished
 with `stop_reason=tool_use`; truncated or refused replies never execute anything.

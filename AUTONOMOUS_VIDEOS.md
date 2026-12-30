@@ -12,6 +12,8 @@
 | Stop the daily videos | `/schedule off` |
 | Bigger captions, faster cuts, another voice, more energetic voice | plain language |
 | Read sentence 3 again | plain language |
+| Make shot 4 again and show the castle | plain language |
+| Use my gameplay | plain language |
 
 Genres: `roblox`, `minecraft`, `scary`, `mystery`, `funny`, `facts`, `custom`. Length 10 to 180 seconds.
 Videos are only sent to your chat, never posted.
@@ -23,7 +25,7 @@ This is the default. Only Claude costs anything, estimated at one to three cents
 | Part | Free choice |
 |---|---|
 | Voice | `TTS_PROVIDER=local` |
-| Pictures | your own recordings, then a free Pexels key |
+| Pictures | 3D scenes animated on your server; or your own recordings, or a free Pexels key |
 | Music, effects, captions, rendering | made on your server |
 | Kling, ElevenLabs | off until you set a key and, for Kling, a budget |
 
@@ -35,9 +37,24 @@ Tried in the order of `VISUAL_SOURCES`. **At least one must be ready.** Otherwis
 
 | Source | Needs | Notes |
 |---|---|---|
+| `scenes` | Nothing: the installer sets it up | **Default.** Blocky 3D animation, one scene per sentence. Free |
 | `generated` | `KLING_API_KEY` and `VISUAL_BUDGET_USD` above 0 (or `FAL_KEY`, `VIDEO_MODEL`, `VIDEO_USD_PER_SECOND`) | Paid, off by default. A restart does not pay twice |
 | `library` | Your recordings in `storage/library/<game>/`, or sent in the chat | Catalogued by game, environment, activity and look. Recently shown scenes are avoided |
 | `stock` | Free `PEXELS_API_KEY` | Credited in the description. Not used for Roblox, Minecraft or other named games unless you ask |
+
+### 3D scenes
+
+Claude describes a scene for every sentence: who, where, doing what, with which face, what is on the set, where the camera stands and what happens. It can only choose from
+fixed lists: 24 places, 17 kinds of figures with clothes and hats, 54 things, 27 actions, 8 faces, weather, light and events. Code checks the description, arranges the set,
+frames it so that nothing important is cut off, and films it at 720×1280. Signs, screens and letters can carry up to 24 characters.
+
+- Every scene is a file of its own. After a crash or a change only the missing scenes are filmed.
+- A scene the quality check rejects is described and filmed again. "Make shot 4 again" does the same.
+- Filming took about one second per second of video on 4 cores with four browsers, four to five times longer with one. On a slow server set `SCENE_FPS=15`.
+- The style is original. It resembles block games but uses no brand, logo or existing character.
+- To use your recordings first, put `library` at the front of `VISUAL_SOURCES`, or ask for it.
+
+### Your own gameplay
 
 For Roblox and Minecraft, ten or more minutes of varied gameplay in the library is the practical start. Use only footage you may use.
 
@@ -57,7 +74,7 @@ The best-looking source: every sentence gets a shot made for it, as long as the 
 
 These include rounding each shot up to whole seconds. With a smaller budget the shots get shorter and are reused more. The cost also counts against
 `DAILY_BUDGET_USD` (10): raise it for more than two such videos a day.
-Kling is only used when your library and stock footage are not enough. To prefer it, put `generated` first in `VISUAL_SOURCES`, or ask for "Kling pictures".
+Kling is only used when the sources before it cannot deliver. To prefer it, put `generated` first in `VISUAL_SOURCES`, or ask for "Kling pictures".
 
 ## Script
 

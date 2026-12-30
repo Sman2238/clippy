@@ -23,7 +23,7 @@ os.environ.update({
     "MIN_FREE_DISK_GB": "0.5", "LINK_SIGNING_KEY": "k" * 32, "PUBLIC_BASE_URL": "https://clips.example.com", "JOB_STALE_SECONDS": "12",
     "WORKER_CONCURRENCY": "1", "TELEGRAM_MAX_DOWNLOAD_MB": "20", "ELEVENLABS_BASE_URL": FAKES.url, "OPENAI_BASE_URL": FAKES.url, "PEXELS_BASE_URL": FAKES.url,
     "KLING_BASE_URL": FAKES.url + "/kling",
-    "FAL_BASE_URL": FAKES.url + "/fal",
+    "FAL_BASE_URL": FAKES.url + "/fal", "VISUAL_SOURCES": "library,stock,generated",  # tests/test_scenes.py switches the 3D scenes on
     "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
 })
 

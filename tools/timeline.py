@@ -165,7 +165,7 @@ def assign(cuts: list[int], fps: int, lines: list[Line], moments: list[Moment], 
                         continue
                     n, since = lib.repeats(m.video, s, s + length, i)
                     score = match.get(line, {}).get(mi, 0.0) + m.interest * 0.12 + 0.4 * m.motion + taste[mi]
-                    score -= 5.0 * n + (6.0 / since if n else 0)
+                    score -= 5.0 * n + (6.0 / max(1, since) if n else 0)
                     score -= min(2.4, 1.2 * lib.familiar(m.video, s, s + length))
                     if mi in promised and promised[mi] > line:
                         score -= 1.0
@@ -231,7 +231,8 @@ def direct(shots: list[Shot], fps: int, sentences: list[Sentence], when: list[tu
     return out
 
 
-def follow(cuts: list[int], fps: int, when: list[tuple[float, float]], spots: dict[int, tuple[str, float, float]], banned: list[tuple[str, float, float]], whats: list[str]) -> dict[int, Shot]:
+def follow(cuts: list[int], fps: int, when: list[tuple[float, float]], spots: dict[int, tuple[str, float, float]], banned: list[tuple[str, float, float]], whats: list[str],
+           crops: tuple[tuple[float, float], ...] = ((1.0, 0.5), (1.22, 0.5), (1.08, 0.46), (1.32, 0.54))) -> dict[int, Shot]:
     """A shot generated for a sentence plays in order while the sentence is spoken. Cuts inside it change the distance, like a second camera.
     -> {number of the cut: shot}; stretches that were found faulty are left to `assign`."""
     out, inside = {}, dict.fromkeys(spots, 0)
@@ -247,6 +248,6 @@ def follow(cuts: list[int], fps: int, when: list[tuple[float, float]], spots: di
         n, inside[k] = inside[k], inside[k] + 1
         if any(v == video and min(e, src + length) - max(s, src) > 0.05 for v, s, e in banned):
             continue
-        punch, cx = [(1.0, 0.5), (1.22, 0.5), (1.08, 0.46), (1.32, 0.54)][n % 4]
+        punch, cx = crops[n % len(crops)]
         out[i] = Shot(f0=f0, f1=f1, video=video, src=src, line=0, punch=punch, cx=cx, what=whats[k][:200])
     return out

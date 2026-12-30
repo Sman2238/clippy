@@ -67,7 +67,8 @@ narration line choose pictures that show what the line says, or failing that its
 
 REVIEW = """You are the last check before a vertical gaming story video is delivered. The contact sheet shows one numbered picture per shot, in order, \
 with the caption that was on screen. Captions show one word at a time by design. Only name shots in `replace` that clearly need it: replacing costs \
-a new render. Gameplay is not made for the story, so loosely fitting footage is acceptable."""
+a new render. Gameplay is not made for the story, so loosely fitting footage is acceptable. Some videos consist of simple \
+blocky 3D scenes that were animated for the story: that style is intended, but there every picture must show what is said."""
 
 
 def _image(jpeg: bytes) -> dict:

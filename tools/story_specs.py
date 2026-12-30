@@ -16,7 +16,7 @@ Effect = Literal["whoosh", "impact", "riser", "pop", "ding", "sting", "heartbeat
 Beat = Literal["setup", "build", "reveal", "twist", "punchline", "calm"]
 Delivery = Literal["neutral", "excited", "tense", "whisper", "funny", "sad"]
 Genre = Literal["roblox", "minecraft", "scary", "mystery", "funny", "facts", "custom"]
-Origin = Literal["generated", "library", "stock"]
+Origin = Literal["scenes", "generated", "library", "stock"]
 MOODS, EFFECTS, GENRES = get_args(Mood), get_args(Effect), get_args(Genre)
 
 
@@ -95,6 +95,7 @@ class Tale(BaseModel):
     credits: list[str] = []
     origins: dict[str, int] = {}  # where the footage came from
     spots: dict[int, tuple[str, float, float]] = {}  # sentence -> the video and stretch generated for it
+    board: dict = {}        # the description of its 3D scenes (tools.scenes.Board)
 
 
 class StoryPlan(BaseModel):

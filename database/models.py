@@ -39,7 +39,7 @@ class Video(Base):
     owner: Mapped[str] = mapped_column(String(80), index=True)
     name: Mapped[str] = mapped_column(String(300))
     path: Mapped[str] = mapped_column(Text)
-    source: Mapped[str] = mapped_column(Text)  # telegram | discord | url:<host> | server | generated:<model> | stock:<library>
+    source: Mapped[str] = mapped_column(Text)  # telegram | discord | url:<host> | server | generated:<model> | stock:<library> | scenes:3d
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     duration: Mapped[float]

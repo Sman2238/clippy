@@ -20,8 +20,9 @@ Set `PYTEST_SUITE=a..g` to run test files side by side: each letter gets its own
 
 - Never delete or modify an original video except through the approval flow in `tools/registry.py`.
 - The model gets no shell and no raw paths. New abilities go through the registry; publishing, spending or destroying needs `sensitive=True`.
-- Only `tools/ffmpeg.py` starts processes, always with argument lists. User text never enters a filter graph or an unescaped ASS line.
+- Only `tools/ffmpeg.py` starts processes, always with argument lists; the one exception is the offline renderer in `tools/scenes.py`. User text never enters a filter graph or an unescaped ASS line.
 - Every user- or model-supplied path goes through `tools/files.py`, every URL through `tools/download.py`.
+- 3D scenes: Claude only fills in the form in `tools/scenes.py`. New words need the list there, the drawing in `tools/stage/`, and pass `tests/test_scenes.py`. Raise `VERSION` when looks change.
 - Claude chooses sentences and writes stories; code computes timestamps, cuts and cues.
 - Quality marks: measure what can be measured, leave the rest unrated if nobody judged it. An unrated or low mark means not passed.
 - Only use footage the user supplied, generated for the job, or licensed stock with its credit stored in `videos.license`.

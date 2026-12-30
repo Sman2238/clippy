@@ -57,6 +57,7 @@ def resolve_ref(owner: str, ref: str) -> tuple[str, str | None]:
     ref = ref.strip()
     vids = list_videos(owner, 200)
     if ref.lower() in ("latest", "last", ""):
+        vids = [v for v in vids if not v.source.startswith(("scenes:", "generated:", "stock:"))]  # what the user sent, not what was made for a story
         if not vids:
             raise UserError("There is no video yet. Send me one, a direct link, or put a file in the uploads folder.")
         return vids[0].id, vids[0].id

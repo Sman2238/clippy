@@ -43,6 +43,8 @@ Jobs of kind `story` run in `workers/story.py` (`StoryRunner`, a subclass of the
 | `agent/autopilot.py` | Starting autonomous videos, several at once, daily schedule |
 | `agent/story.py`, `story_service.py` | Claude prompts for footage and review; creating, editing and listing stories |
 | `tools/voice.py`, `aligner.py`, `narration.py` | Narrator voices, word timing, pause tightening |
+| `agent/director.py`, `workers/filming.py` | 3D scenes: Claude's description of every sentence; filming, reuse and corrections |
+| `tools/scenes.py`, `tools/stage/` | The fixed vocabulary and its checks; the offline renderer (three.js in headless Chromium, software 3D) |
 | `tools/visuals.py` | Kling, fal.ai, Pexels and the footage library |
 | `tools/footage.py`, `timeline.py` | Usable moments; cuts, matching, camera moves |
 | `tools/sound.py`, `story_captions.py`, `story_render.py` | Music, effects, mixing; captions; ffmpeg render |
@@ -60,5 +62,7 @@ Jobs of kind `story` run in `workers/story.py` (`StoryRunner`, a subclass of the
 - **Claude never writes a timestamp.** It picks sentence numbers; `analysis.fit` turns them into cut points that respect word boundaries and length limits.
 - **Analysis runs on small copies** made by the same ffmpeg seek as the final render, so timing always matches.
 - **Captions are ASS via libass**, all filter-graph paths are fixed relative names and user text is escaped, so nothing user-controlled is parsed as a filter.
+- **3D scenes are data.** Claude fills in a form whose words come from fixed lists; it never writes code. The browser is served only the files in `tools/stage`, from memory;
+  every other request is refused, so it needs no port and no network. Scene files are named after their description, which makes restarts and small changes cheap.
 - **Hardware encoders** (NVENC, Quick Sync, VAAPI) are chosen only after a test encode works, with libx264 as fallback per clip.
 - **Own database and Redis instances** on ports 5440 and 6390, localhost only, separate from anything else on the server.

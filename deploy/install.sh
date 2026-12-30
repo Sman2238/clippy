@@ -112,6 +112,14 @@ step "Local AI models"
 runuser -u $USR -- env HOME=$DATA .venv/bin/python deploy/fetch_models.py $WHISPER \
   || echo "WARNING: a model could not be downloaded; run this again when the network allows it"
 
+step "3D animation"   # a headless browser that only draws the scenes in tools/stage; it never gets network access
+scenes() {
+  $APP/.venv/bin/playwright install-deps chromium-headless-shell &&
+  runuser -u $USR -- env HOME=$DATA PLAYWRIGHT_BROWSERS_PATH=$APP/models/browser .venv/bin/playwright install --only-shell --no-progress chromium &&
+  runuser -u $USR -- env HOME=$DATA .venv/bin/python -m tools.scenes
+}
+scenes || echo "WARNING: 3D scenes do not work yet; videos use your other picture sources until this installer succeeds here"
+
 step "Starting"
 systemctl enable -q --now auto-clipper-worker auto-clipper-health.timer auto-clipper-backup.timer
 on() { grep -q "^$1=..*" $APP/.env; }

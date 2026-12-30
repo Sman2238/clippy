@@ -83,7 +83,8 @@ class Settings(BaseSettings):
     story_auto_start: bool = True  # narration arriving while unused gameplay is waiting starts a story right away
 
     # --- autonomous videos: where pictures come from, in this order. Sources without a key or budget are skipped.
-    visual_sources: CsvStrs = ["library", "stock", "generated"]  # free ones first
+    visual_sources: CsvStrs = ["scenes", "library", "stock", "generated"]  # free ones first
+    scene_fps: Literal[12, 15, 24, 30] = 24     # pictures per second of the 3D scenes; fewer = made faster, moves less smoothly
     kling_api_key: SecretStr | None = None      # from Kling's developer platform; preferred over fal.ai when both are set
     kling_base_url: str = "https://api-singapore.klingai.com"
     kling_model: Literal["kling-3.0", "kling-3.0-turbo", "kling-4.0", "kling-4.0-flash"] = "kling-3.0"

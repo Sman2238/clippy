@@ -83,7 +83,7 @@ def waiting_footage(owner: str) -> list[Video]:
     """Videos that arrived since the last story and were not used for clips: oldest first."""
     last = _last_story(owner)
     with session_scope() as s:
-        q = select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("generated:%"), ~Video.source.like("stock:%"), Video.source != "library", Video.created_at > datetime.now(UTC) - RECENT,
+        q = select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("generated:%"), ~Video.source.like("stock:%"), ~Video.source.like("scenes:%"), Video.source != "library", Video.created_at > datetime.now(UTC) - RECENT,
                                 ~select(Job.id).where(Job.video_id == Video.id, Job.kind != "story").exists())
         if last:
             q = q.where(Video.created_at > last.created_at)
@@ -225,7 +225,7 @@ def library(owner: str) -> dict:
     out: dict[str, list] = {}
     for v in mine:
         c = v.card or {}
-        if v.source.startswith("stock:") or (c.get("gameplay") is False):
+        if v.source.startswith(("stock:", "scenes:")) or (c.get("gameplay") is False):
             continue
         out.setdefault(c.get("game") or c.get("folder") or "not looked at yet", []).append(
             {"video": v.id, "name": v.name, "minutes": round(v.duration / 60, 1), "generated": v.source.startswith("generated:")} | {k: c[k] for k in ("environment", "activities", "look") if c.get(k)})

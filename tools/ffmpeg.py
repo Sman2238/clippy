@@ -147,6 +147,40 @@ def read_frames(path: Path, *, width: int, height: int, fps: float | None = None
         p.stdout.close()
 
 
+def encode_jpegs(pictures: Iterator[bytes], out: Path, fps: int) -> None:
+    """JPEG pictures -> H.264. The file appears under its name only when it is complete."""
+    tmp = out.with_name(f"{out.stem}.part{out.suffix}")
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", str(fps), "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "15",
+           "-g", str(fps), "-bf", "0", "-pix_fmt", "yuv420p", "-video_track_timescale", "24000", str(tmp)]
+    with tempfile.TemporaryFile("w+", errors="replace") as err:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err, start_new_session=True)
+        try:
+            for x in pictures:
+                p.stdin.write(x)
+            p.stdin.close()
+            p.wait(timeout=120)
+        except BrokenPipeError:
+            p.wait()
+        except BaseException:
+            _kill(p)
+            tmp.unlink(missing_ok=True)
+            raise
+        err.seek(0)
+        if p.returncode != 0:
+            raise FFmpegError(f"ffmpeg exited with {p.returncode}: {err.read().strip()[-500:]}")
+    tmp.rename(out)
+
+
+def join(parts: list[Path], out: Path, **kw) -> None:
+    """Films made by `encode_jpegs`, one after the other, without encoding again."""
+    with tempfile.TemporaryDirectory() as d:
+        listing = Path(d) / "parts.txt"
+        listing.write_text("".join("file '" + str(p.resolve()).replace("'", "'\\''") + "'\n" for p in parts), encoding="utf-8")
+        tmp = out.with_name(f"{out.stem}.part{out.suffix}")
+        run(["-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(tmp)], **kw)
+        tmp.rename(out)
+
+
 def extract_wav(src: Path, dst: Path, **kw) -> None:
     tmp = dst.with_suffix(".tmp.wav")
     run(["-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)], **kw)

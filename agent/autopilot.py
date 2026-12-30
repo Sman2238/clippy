@@ -30,13 +30,15 @@ def pictures_possible(owner: str, brief: Brief) -> str | None:
     why = visuals.problems()
     game = visuals.game_of(brief.genre, brief.topic)
     order = [o for o in get_settings().visual_sources if not brief.visuals or o in brief.visuals]
+    if "scenes" in order and "scenes" not in why:
+        return None
     if "generated" in order and "generated" not in why:
         return None
     if "stock" in order and "stock" not in why and (not game or "stock" in (brief.visuals or [])):
         return None
     if "library" in order:
         with session_scope() as s:
-            mine = list(s.scalars(select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("stock:%"))))
+            mine = list(s.scalars(select(Video).where(Video.owner == owner, ~Video.deleted, ~Video.source.like("stock:%"), ~Video.source.like("scenes:%"))))
         if any(visuals.fits(v.card, v.name, game) for v in mine) or any(visuals.fits({"folder": g} if g else None, p.name, game) for p, g in visuals.library_files()):
             return None
         why["library"] = f"your library has no {game.title() + ' ' if game else ''}gameplay"
