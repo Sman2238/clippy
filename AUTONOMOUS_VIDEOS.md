@@ -45,7 +45,7 @@ Tried in the order of `VISUAL_SOURCES`. **At least one must be ready.** Otherwis
 ### 3D scenes
 
 Claude describes a scene for every sentence: who, where, doing what, with which face, what is on the set, where the camera stands and what happens. It can only choose from
-fixed lists: 32 places, 17 kinds of figures, 11 outfits, 7 hairstyles, 70 things, 32 actions, 11 faces, weather, light and events. Code checks the description, arranges the set,
+fixed lists: 32 places, 17 kinds of figures, 11 outfits, 7 hairstyles, 71 things, 32 actions, 11 faces, weather, light and events. Code checks the description, arranges the set,
 frames it so that nothing important is cut off, and films it at 720×1280. Signs, screens and letters can carry up to 24 characters, and a short text such as `-1` can float above a head.
 Faces blink, cry and talk. Backgrounds are slightly out of focus and lights glow, like in a film.
 
@@ -80,7 +80,7 @@ Kling is only used when the sources before it cannot deliver. To prefer it, put 
 ## Script
 
 Stories follow the form that works best for this kind of video: one strange rule of the world, short examples, a personal stake, a clue planted early, a turn that
-changes the meaning of what came before, and a quiet last line. Sentences are short, so the picture changes often.
+changes the meaning of what came before. A danger grows in steps, and the video ends on its climax: the last sentence is the most intense moment, with nothing after it. A second look at the script scores hook, story and climax separately; a script that ends quietly is written again. The music grows with the story. Sentences are short, so the picture changes often.
 
 Claude writes to a word count that fits the voice. Code checks length, hook and similarity to earlier stories; a separate strict reading marks story and hook, and
 weak drafts are rewritten (`SCRIPT_REWRITES`). Stories are labelled as fiction. `facts` videos drop claims the second reading doubts, **but nothing is checked

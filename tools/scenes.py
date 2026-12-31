@@ -26,7 +26,7 @@ class SceneError(MediaError):
 
 
 STAGE = Path(__file__).parent / "stage"
-VERSION = 2  # part of every file name: raise it when tools/stage changes how scenes look
+VERSION = 3  # part of every file name: raise it when tools/stage changes how scenes look
 SIZE = (720, 1280)
 MAX_FIGURES, MAX_THINGS, MAX_CROWD = 4, 5, 10
 HOST = "http://stage.invalid/"  # answered by us, never looked up
@@ -55,10 +55,10 @@ Item = Literal["door", "chest", "key", "diamond", "coin", "phone", "computer", "
                "christmas_tree", "campfire", "fireplace", "car", "clock", "trophy", "crown", "egg", "cake", "food", "sword", "portal", "gravestone", "box", "mirror", "window", "ship", "rocket", "ladder", "potion",
                "ball", "fence", "house", "bomb", "skull", "footprints", "eyes", "cage", "pumpkin", "stairs", "lever", "camera", "fridge", "bathtub", "suitcase", "calendar", "microphone", "monument",
                "bench", "flowers", "plant", "balloons", "hospital_bed", "blanket", "shelf", "bus_stop",
-               "bicycle", "bucket"]
+               "bicycle", "bucket", "fire"]
 Shot = Literal["wide", "medium", "close", "extreme", "low", "high", "over_shoulder"]
 Move = Literal["push_in", "pull_back", "slide", "orbit", "rise", "shake", "still"]
-Happens = Literal["none", "open", "appear", "vanish", "grow", "approach", "turn_around", "shake", "explosion", "lightning", "lights_out", "flicker"]
+Happens = Literal["none", "open", "appear", "vanish", "grow", "approach", "turn_around", "shake", "crack", "explosion", "lightning", "lights_out", "flicker"]
 PORTABLE = {"key", "diamond", "coin", "phone", "letter", "book", "present", "lantern", "trophy", "crown", "egg", "cake", "food", "sword", "potion", "ball", "bomb", "skull", "pumpkin", "flowers", "suitcase", "plant", "blanket"}
 SPEAKS = {"sign", "poster", "letter", "book", "gravestone", "box", "door", "button", "computer", "tv", "phone", "calendar", "monument", "suitcase", "shelf", "bus_stop"}  # can carry words
 SHOWS = {"computer", "tv", "phone", "mirror", "poster", "window"}  # can show a figure
@@ -197,7 +197,7 @@ def clean(scene: Scene, cast: list[Figure], seconds: float) -> dict:
     kind, on = scene.happens, find(scene.happens_to, OPENS if scene.happens == "open" else None)
     if kind == "open" and not on:
         on = next((f"thing:{i}" for i, t in enumerate(things) if t["kind"] in OPENS), "")
-    if kind in ("open", "appear", "vanish", "grow", "approach", "turn_around", "shake") and not on:
+    if kind in ("open", "appear", "vanish", "grow", "approach", "turn_around", "shake", "crack") and not on:
         on = focus if kind != "open" else ""
         kind = kind if on else "none"
     if kind in ("approach", "turn_around") and not on.startswith("figure"):

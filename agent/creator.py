@@ -30,7 +30,7 @@ class DraftSentence(BaseModel):
     beat: Beat
     delivery: Delivery
     speaker: Speaker = Field(description="narrator, or the kind of voice of the character who says exactly these words")
-    sound: Effect | None = Field(description="A sound effect as this sentence begins; null for most sentences. At most one in four")
+    sound: Effect | None = Field(description="A sound effect as this sentence begins; null for most sentences. At most one in four, in the climax one in two")
 
 
 class Draft(BaseModel):
@@ -47,28 +47,34 @@ class Draft(BaseModel):
 class Verdict(BaseModel):
     story: int = Field(description="1-10: original, clear, builds tension, makes the viewer feel something, pays off with a turn that was prepared but not expected")
     hook: int = Field(description="1-10: would the first sentence stop someone from scrolling within two seconds?")
+    climax: int = Field(description="1-10: does the danger grow in steps until the very last sentence, which is the most intense or most astonishing moment? A quiet ending, an epilogue, or a middle without danger or action gets at most 5")
     doubtful: list[str] = Field(description="Only for factual scripts: every statement that is wrong, disputed, exaggerated or that you are not sure about. Empty for fiction")
     unsafe: str = Field(description="Empty, or why this must not be published: about a real private person, hateful, sexual, dangerous to imitate, or passing fiction off as news")
     advice: str = Field(description="The two or three changes that would improve the script most")
 
 
-WRITE = """You write scripts for narrated vertical videos of the kind people watch to the end, send to a friend and sometimes cry at. Every script is an original invention of yours.
+WRITE = """You write scripts for narrated vertical videos of the kind people watch to the end with their heart beating. They are small adventures: a strange world, real danger, a big feeling, and an ending at full speed. Every script is an original invention of yours.
 
 The form that works best for stories (use it unless the request asks for something else):
 1. The rule. The first sentence states one strange law of this world as if it were normal, at most 11 words, best with "in this town" or "everyone here". The rule is simple, visual, and touches something everybody knows: time, love, memory, sleep, words, luck, promises, growing up. Never a greeting, never a question to the viewer, never "imagine".
 2. Two or three very short examples of what the rule does to people, one funny, one cruel.
 3. "Me" or "my": a first-person narrator with something to lose, and one person they love or fear. One number, deadline or object that the viewer can keep watching.
-4. It gets worse in steps. Every two or three sentences something changes: a discovery, a mistake, a price. Plant the clue to the ending early, in a detail that seems unimportant or funny.
-5. The crisis: the narrator loses, or misunderstands.
-6. The turn: a fact that makes the earlier scenes mean something else, above all what a character did and why. The viewer should want to watch again.
-7. The last line is short, concrete and quiet, an action, an object or a few spoken words. Stop right there: no moral, no "follow for more", no summary.
-Funny, scary and factual videos keep the first sentence, the steps and the turn, but may end in a laugh, a shiver or the most astonishing fact.
+4. By the first quarter there is a danger with a face or a clock: something hunts, burns, floods, counts down or closes at midnight. It must be able to take what the narrator loves.
+5. It gets worse in steps, and every step costs something: a plan fails, a door is locked, a helper falls, the time halves. Something new happens every two sentences. The narrator acts: \
+runs, hides, steals, climbs, lies, fights. Nobody only watches, waits or remembers. Plant early, in a detail that seems unimportant or funny, exactly the thing that decides the ending.
+6. The low point, at about two thirds: the danger wins, or the narrator learns that they were wrong about somebody.
+7. The climax is the last quarter AND the end of the video. One continuous scene, in the moment, in very short sentences: face to face with the danger, seconds left, everything at stake. \
+The turn happens inside it: the planted detail returns, the rule itself is used in a way nobody expected, and what a character did earlier suddenly means something else.
+8. The very last sentence is the highest point of the whole story: the blow, the words that change everything, the door flying open, the giant standing up, or a shock that makes the viewer \
+gasp. Stop on it. Nothing after it: no calm scene, no years later, no going home, no explanation, no moral, no "follow for more". A cliffhanger is allowed if the main question is answered.
+Funny videos end on the biggest disaster or the biggest laugh, factual ones on the most astonishing fact, scary ones at the moment of the scare.
 
 How it sounds:
 - Spoken, plain, past or present tense. Most sentences have 3 to 10 words, one idea each, so that every sentence can be one picture. Break a long thought into several sentences.
 - Show, do not explain feelings. Specific details beat adjectives: the third stair, a yellow raincoat, eleven minutes. Humour is welcome even in sad stories.
 - Few characters, named by what they are to the narrator: my dad, the old baker. Other characters may speak: then the sentence is only their words, without "he said", and `speaker` is their kind of voice. A few lines of dialogue at the moments that matter are stronger than many. The narrator keeps the voice "narrator" throughout.
-- Mark the direction honestly: most sentences are "build" with "neutral" delivery. Sad, whisper, excited, reveals, twists and sound effects only work when they are rare.
+- Mark the direction honestly: most sentences are "build" with "neutral" delivery. Reveals, twists and sound effects only work when they are rare before the climax. \
+In the climax use tense and excited delivery and more effects, a riser before the peak and an impact or sting on it.
 Rules:
 - For facts: only well-established facts you are certain of, stated without exaggeration, and `fictional` is false. For everything else `fictional` is true, and neither title nor \
 description claims that it really happened.
@@ -132,7 +138,7 @@ def write(llm: LLM, brief: Brief, words_per_second: float, rules: str = "", prog
             feedback = f"\n\nYour last version:\n<draft>\n{script}\n</draft>\nWhat has to change:\n- " + "\n- ".join(problems)
             if best is None and not any("close to" in p or "factual" in p or "invented" in p or "at least three" in p for p in problems):
                 spare = d  # only the length is off: usable if nothing better comes
-                best = (0.0, spare, Verdict(story=0, hook=0, doubtful=[], unsafe="", advice=""))
+                best = (0.0, spare, Verdict(story=0, hook=0, climax=0, doubtful=[], unsafe="", advice=""))
             continue
         v = llm.structured("script_review", JUDGE, f"{'Factual video' if facts else 'Fictional story'}, {brief.seconds} seconds.\nTitle: {d.title}\n<script>\n{script}\n</script>", Verdict,
                            effort=s.claude_review_effort if not facts else None)
@@ -142,13 +148,13 @@ def write(llm: LLM, brief: Brief, words_per_second: float, rules: str = "", prog
         if facts and v.doubtful:
             feedback = f"\n\nYour last version:\n<draft>\n{script}\n</draft>\nReplace these doubtful statements with facts you are certain of:\n- " + "\n- ".join(v.doubtful)
             continue
-        total = min(v.story, v.hook) + 0.1 * (v.story + v.hook)
+        total = min(v.story, v.hook, v.climax) + 0.1 * (v.story + v.hook + v.climax)
         if best is None or total > best[0]:
             best = (total, d, v)
-        if min(v.story, v.hook) >= s.story_min_score:
+        if min(v.story, v.hook, v.climax) >= s.story_min_score:
             clean = True
             break
-        feedback = f"\n\nYour last version (story {v.story}/10, hook {v.hook}/10):\n<draft>\n{script}\n</draft>\nThe editor says: {v.advice}\nWrite a clearly better version."
+        feedback = f"\n\nYour last version (story {v.story}/10, hook {v.hook}/10, climax {v.climax}/10):\n<draft>\n{script}\n</draft>\nThe editor says: {v.advice}\nWrite a clearly better version."
     if best and best[0] == 0 and (facts or not clean):  # never been through the editor
         v = llm.structured("script_review", JUDGE, f"Title: {best[1].title}\n<script>\n{' '.join(x.text for x in best[1].sentences)}\n</script>", Verdict)
         best = None if v.unsafe or (facts and v.doubtful) else (1.0, best[1], v)
@@ -158,17 +164,17 @@ def write(llm: LLM, brief: Brief, words_per_second: float, rules: str = "", prog
     log.info("script “%s”: story %d, hook %d, %d words for %d s", d.title, v.story, v.hook, sum(len(x.text.split()) for x in d.sentences), brief.seconds)
     return Tale(title=d.title.strip()[:80], description=d.description.strip()[:400], hashtags=[t for h in d.hashtags[:7] if (t := re.sub(r"\W", "", h))], genre=brief.genre, topic=brief.topic,
                 fictional=d.fictional, premise=d.premise[:600], mood=d.mood, look=d.look[:400], seconds=brief.seconds,
-                sentences=_tidy([Sentence(**x.model_dump()) for x in d.sentences]), scores={"story": v.story, "hook": v.hook, "advice": v.advice[:300]})
+                sentences=_tidy([Sentence(**x.model_dump()) for x in d.sentences]), scores={"story": min(v.story, v.climax), "climax": v.climax, "hook": v.hook, "advice": v.advice[:300]})
 
 
 def _tidy(sentences: list[Sentence]) -> list[Sentence]:
-    """Effects stay rare, whatever the script asks for."""
+    """Effects stay rare until the climax, whatever the script asks for."""
     out, last = [], -9
     for i, x in enumerate(sentences):
         text = re.sub(r"\s+", " ", x.text).strip()
         if not re.search(r"\w", text):
             continue
-        sound = x.sound if x.sound and i - last >= 3 else None
+        sound = x.sound if x.sound and i - last >= (2 if i >= 0.75 * len(sentences) or i == len(sentences) - 1 else 3) else None
         last = i if sound else last
         out.append(x.model_copy(update={"text": text if re.search(r"[.!?…]$", text) else text + ".", "sound": sound}))
     return out

@@ -168,6 +168,16 @@ def test_a_label_and_a_hug_are_visible():
 
 
 @film
+def test_fire_beside_a_figure_and_cracking_glass():
+    with Stage() as s:
+        fire = look(next(s.frames(clean(scene(place="shop", focus="leo", shot="medium", figures=[actor()], things=[thing("fire", where="back_left")]), [figure()], 2), [1.5])))
+        assert not s.errors and fire.std() > 20
+        jar = lambda t, happens: look(next(s.frames(clean(scene(place="shop", focus="potion", shot="close", figures=[], things=[thing("potion", where="center", glow=True)], happens=happens, happens_to="potion"), [], 2), [t])))  # noqa: E731
+        lines = lambda a, b: int((np.abs(a - b).max(axis=2) > 60).sum())  # noqa: E731
+        assert lines(jar(1.8, "crack"), jar(1.8, "none")) > 2000 and lines(jar(0.1, "crack"), jar(0.1, "none")) < 500 and not s.errors
+
+
+@film
 def test_the_renderer_is_offline_and_data_stays_data():
     with Stage() as s:
         page = s._page

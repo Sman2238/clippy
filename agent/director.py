@@ -28,7 +28,10 @@ a figure that sits or sleeps needs the chair, sofa or bed at its own `where`.
 - `focus` is what the viewer must notice. wide = where we are, medium = who does what, close and extreme = a feeling or a detail, low = threatening or heroic, over_shoulder = someone facing something.
 - Faces and gestures carry the feeling: crying, loving, laughing, a hug between two figures, kneel, read. Weather can too: hearts for love, notes for a song, petals at a wedding, rain at a funeral.
 - If the story counts something people have (years, words, coins, days), show the number as `label` above that figure, and changes like -1, whenever it matters. Otherwise leave labels empty.
-- Most scenes are medium or close. About one in five is wide, to show the place. Two or three times in the story, hold a quiet picture.
+- Most scenes are medium or close. About one in five is wide, to show the place. Before the climax, hold one quiet picture.
+- Action must be visible: running, fighting, hiding, falling, fire, lightning, explosions, a monster approaching. Show the danger itself, big and from below, not only the scared face.
+- The last quarter is the climax. Stay in one place, cut between the danger, the hero and what is at stake, all close or low; use danger, spooky or cold light, `move` shake or push_in, and `happens` often. \
+The last scene is the strongest picture of the film: something huge, face to face, or the shock on a face. Never people walking away.
 - Faces change with the story. `happens` is for sentences in which something suddenly changes; leave it at none for most.
 - Words on signs, screens, letters and doors are at most 24 characters and only appear where the story needs them.
 - Light carries the mood, but the picture must stay readable: use dark rarely.

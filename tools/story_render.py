@@ -130,7 +130,7 @@ def _sound(narration: Path, files: list[Path], shots: list[Shot], style: StorySt
         if (b := level(bed)):
             game = bed * level(x) / b * style.game_volume  # relative to the voice, however loud the game was recorded
     out = workdir / "audio.wav"
-    stats = sound.mix(narration, seconds, out, workdir, music=style.music, music_volume=style.music_volume, cues=cues, effects_volume=style.effects_volume, game=game, clean=clean,
+    stats = sound.mix(narration, seconds, out, workdir, music=style.music, music_volume=style.music_volume, build=style.music_build, cues=cues, effects_volume=style.effects_volume, game=game, clean=clean,
                       cancelled=cancelled)
     (workdir / "sound.json").write_text(json.dumps(stats))
     return out

@@ -152,7 +152,7 @@ class FakeServers:
                                 crowd_size=3, crowd_face="scared", shot="medium", move="push_in", focus="leo", happens="none", happens_to="") for n in numbers] + self.extra_scenes}
 
     def _verdict(self, body) -> dict:
-        return dict(story=8, hook=9, doubtful=[], unsafe="", advice="none") | (self.verdicts.pop(0) if self.verdicts else {})
+        return dict(story=8, hook=9, climax=8, doubtful=[], unsafe="", advice="none") | (self.verdicts.pop(0) if self.verdicts else {})
 
     async def generate(self, req: web.Request) -> web.Response:
         self.video_requests.append((dict(req.headers), await req.json()))

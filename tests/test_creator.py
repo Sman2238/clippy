@@ -353,3 +353,23 @@ def test_characters_speak_with_their_own_voice():
             assert name in voice.LOCAL_VOICES and name != narrator and 0.75 < pitch < 1.4
     assert voice.character("local", "adam", "narrator") == ("adam", 1.0) and voice.character("elevenlabs", "abcdefgh1234", "girl") == ("abcdefgh1234", 1.0)
     assert voice.cache_key("Hi.", "local", "bella", 1) != voice.cache_key("Hi.", "local", "bella", 1, pitch=1.2)
+
+
+def test_music_grows_towards_the_end_but_never_covers_the_voice(voiceover, tmp_path):
+    sec = len(read_wav(voiceover[0])[0]) / RATE
+    level = []
+    for build in (False, True):
+        st = sound.mix(voiceover[0], sec, tmp_path / "a.wav", tmp_path, music="mood:tense", build=build)
+        bed = sound._read_float(tmp_path / "music.wav")
+        assert st["music_below_voice_db"] >= 12 and len(bed)
+        x = read_wav(tmp_path / "a.wav")[0]
+        n = len(x) // 5
+        level.append(np.sqrt((x[-n:] ** 2).mean()) / np.sqrt((x[:n] ** 2).mean()))
+    assert level[1] > level[0]
+
+
+def test_a_script_that_ends_quietly_is_written_again(fakes):
+    fakes.verdicts = [dict(climax=4, advice="End at the peak.")]
+    t = write()
+    asked = [r["messages"][0]["content"] for r in fakes.claude_requests if r["output_config"]["format"]["schema"]["title"] == "Draft"]
+    assert len(asked) == 2 and "climax 4/10" in asked[1] and "End at the peak" in asked[1] and t.scores["climax"] == 8

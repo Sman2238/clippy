@@ -209,7 +209,7 @@ def speech_mask(x: np.ndarray) -> np.ndarray:
 
 
 def mix(narration: Path, seconds: float, out: Path, workdir: Path, *, music: str | None = None, music_volume: float = 0.12, cues: list[Cue] | None = None,
-        effects_volume: float = 0.5, game: np.ndarray | None = None, clean: bool = False, cancelled: Check = None) -> dict:
+        effects_volume: float = 0.5, game: np.ndarray | None = None, clean: bool = False, cancelled: Check = None, build: bool = False) -> dict:
     """Voice, ducked music, effects and gameplay sound -> one mastered WAV. Returns measurements for quality control."""
     raw, _ = read_wav(narration)
     floor, level = noise_floor(raw)
@@ -222,7 +222,7 @@ def mix(narration: Path, seconds: float, out: Path, workdir: Path, *, music: str
     track = music_file(music) if music_volume > 0 else None
     args = ["-v", "error", "-i", str(narration)]
     if track:
-        fade = min(1.5, seconds / 4)
+        fade = min(0.4 if build else 1.5, seconds / 4)
         graph = (f"[0:a:0]{chain},{shape},asplit[v][key];[1:a:0]aresample={RATE},aformat=sample_fmts=fltp:channel_layouts=mono,atrim=0:{seconds:.3f},"
                  f"afade=t=in:d=0.25,afade=t=out:st={seconds - fade:.3f}:d={fade:.3f}[m];[m][key]sidechaincompress=threshold=0.02:ratio=5:attack=25:release=450[duck]")
         args += ["-stream_loop", "-1", "-i", str(track), "-filter_complex", graph, "-map", "[v]", "-c:a", "pcm_f32le", str(voice_wav), "-map", "[duck]", "-c:a", "pcm_f32le", str(bed_wav)]
@@ -236,8 +236,11 @@ def mix(narration: Path, seconds: float, out: Path, workdir: Path, *, music: str
     total, stats = voice.copy(), {"denoised": denoise, "music": music if track else None, "effects": 0, "music_below_voice_db": None}
     if track:
         bed = _fit(_read_float(bed_wav), n)
+        if build:  # from 4 dB below to 4 dB above the average; the last seconds are the loudest
+            bed *= 10 ** (np.interp(np.linspace(0, 1, n), [0, 0.6, 0.75, 0.97, 1], [-4, -2, 0, 4, 4]) / 20).astype(np.float32)
         bed *= music_volume / 0.12 * loud * 0.16 / max(1e-6, rms(bed[talk]))  # the default sits 16 dB under the voice, however loud the track is
-        lead = _db(loud) - _db(rms(bed[talk]))
+        end = slice(int(0.8 * n), None) if build and talk[int(0.8 * n):].any() else slice(None)
+        lead = _db(loud) - _db(rms(bed[end][talk[end]]))
         if lead < MIN_LEAD_DB:
             bed *= 10 ** ((lead - MIN_LEAD_DB) / 20)
             lead = MIN_LEAD_DB

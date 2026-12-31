@@ -44,6 +44,7 @@ class StoryStyle(BaseModel):
     game_volume: float = Field(0, ge=0, le=1, description="Loudness of the gameplay's own sound under the voice; 0 = off, 0.15 = faint")
     music: str | None = Field(None, description="File name from list_assets, or an original track by mood: mood:tense, mood:scary, mood:mysterious, mood:epic, mood:funny, mood:happy, mood:calm, mood:emotional")
     music_volume: float = Field(0.12, ge=0, le=1, description="0 = no music")
+    music_build: bool = Field(False, description="The music starts softly and grows until the last second")
     effects_volume: float = Field(0.5, ge=0, le=1, description="Sound effects on important moments; 0 = none")
     voice_provider: VoiceProvider | None = Field(None, description="Who speaks a written script; unset = the server's default")
     voice: str | None = Field(None, max_length=80, description="Voice name (local, openai) or voice id (elevenlabs)")

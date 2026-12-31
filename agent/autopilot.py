@@ -20,9 +20,9 @@ log = logging.getLogger(__name__)
 MAX_AT_ONCE = 10
 LATE = timedelta(hours=3)  # a slot missed by more than this (server was off) is skipped, not caught up
 # Defaults for videos the agent invents, below anything the user asked for or saved.
-LOOK = {"caption_words": 1, "caption_size": 108}
-GENRE_STYLE = {"scary": {"shot_seconds": 1.5, "voice_speed": 1.0}, "mystery": {"shot_seconds": 1.3, "voice_speed": 1.05}, "facts": {"shot_seconds": 1.5},
-               "funny": {"shot_seconds": 1.1}, "custom": {"shot_seconds": 1.5}, "roblox": {"shot_seconds": 1.1}, "minecraft": {"shot_seconds": 1.1}}
+LOOK = {"caption_words": 1, "caption_size": 108, "music_build": True}
+GENRE_STYLE = {"scary": {"shot_seconds": 1.3, "voice_speed": 1.0}, "mystery": {"shot_seconds": 1.3, "voice_speed": 1.05}, "facts": {"shot_seconds": 1.5},
+               "funny": {"shot_seconds": 1.1}, "custom": {"shot_seconds": 1.3}, "roblox": {"shot_seconds": 1.1}, "minecraft": {"shot_seconds": 1.1}}
 
 
 def pictures_possible(owner: str, brief: Brief) -> str | None:

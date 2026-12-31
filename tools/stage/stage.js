@@ -124,7 +124,7 @@ function label(text, o, tall) {
   g.font = font; k.width = Math.ceil(g.measureText(text).width) + 60; k.height = 170;
   g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 26; g.strokeStyle = '#ffffff'; g.strokeText(text, k.width / 2, 88); g.fillStyle = '#d8262c'; g.fillText(text, k.width / 2, 88);
   const map = new T.CanvasTexture(k); map.colorSpace = T.SRGBColorSpace;
-  const s = new T.Sprite(new T.SpriteMaterial({map, depthTest: false, toneMapped: false})), h = .34; over.add(s);
+  const s = new T.Sprite(new T.SpriteMaterial({map, depthTest: false, toneMapped: false})), h = .34 * Math.max(1, tall / 1.9); over.add(s);
   return t => { const e = ease(t, .15, .4), z = h * e * (1 + .25 * Math.sin(e * 3.14)); s.scale.set(Math.max(.001, z * k.width / k.height), Math.max(.001, z), 1); s.position.set(o.position.x, o.position.y + tall + .3 + .03 * Math.sin(t * 3), o.position.z); s.visible = o.visible; };
 }
 
@@ -243,7 +243,7 @@ function build(d) {
       if (E.kind === 'turn_around' && hit.figure) hit.o.rotation.y += 0, hit.o.rig.rotation.y += Math.PI * k;
       if (E.kind === 'shake') hit.o.rotation.z = .045 * Math.sin(t * 41) * (t > when * .5 ? 1 : 0);
     }
-    if (flash) flash.intensity = E.kind === 'lightning' ? (t > when && t < when + .5 && Math.sin((t - when) * 38) > 0 ? 90 : 0) : 90 * Math.max(0, 1 - Math.abs(t - when - .08) * 4);
+    if (flash) flash.intensity = E.kind === 'lightning' ? (t > when && t < when + .5 && Math.sin((t - when) * 38) > 0 ? 30 : 0) : 60 * Math.max(0, 1 - Math.abs(t - when - .08) * 4);
     boom.forEach((o, i) => { const q = t - when, c = hit ? hit.o.position : new T.Vector3(0, 0, -1.6), a = i * 2.4, v = 1.2 + rnd(i) * 2.4; o.visible = q > 0; if (q > 0) { o.position.set(c.x + Math.cos(a) * v * q, c.y + .7 + (1 + rnd(i + 9) * 3.4) * q - 3.2 * q * q, c.z + Math.sin(a) * v * q); o.scale.setScalar(Math.max(.01, 1.5 - q * .9)); o.rotation.set(q * 5 + i, q * 4, 0); } });
   });
 
@@ -255,7 +255,7 @@ function build(d) {
   const main = targets[d.focus] || targets['figure:0'] || targets['thing:0'];
   const B = main ? boxOf(main) : new T.Box3(new T.Vector3(-1, 0, -1), new T.Vector3(1, 1.8, 0));
   if (d.shot === 'wide') { for (const q of Object.values(targets)) { const b = boxOf(q); if (!q.figure && q !== main) { const c = b.getCenter(new T.Vector3()); b.min.lerp(c, .45); b.max.lerp(c, .45); } B.union(b); } B.min.y = Math.min(B.min.y, 0); B.max.y = Math.max(B.max.y, inside ? 2.3 : 2.9); }
-  else if (d.shot === 'medium' && Object.keys(targets).length > 1) { const near = Object.values(targets).filter(q => q !== main).sort((a, b) => a.o.position.distanceTo(main.o.position) - b.o.position.distanceTo(main.o.position))[0]; const u = boxOf(near); if (near.o.position.distanceTo(main.o.position) < 3) B.union(u); }
+  else if (d.shot === 'medium' && Object.keys(targets).length > 1) { const near = Object.values(targets).filter(q => q !== main && !q.g?.info.fire).sort((a, b) => a.o.position.distanceTo(main.o.position) - b.o.position.distanceTo(main.o.position))[0]; const u = near && boxOf(near); if (near && near.o.position.distanceTo(main.o.position) < 3) B.union(u); }
   if (main?.figure && main.o.rig.person && ['medium', 'low'].includes(d.shot) && !d.figures.some(f => ['sleep', 'fall', 'sit', 'kneel', 'jump', 'dance', 'run'].includes(f.action))) B.min.y += main.tall * (d.shot === 'medium' ? .3 : .16);  // from the knees up
   if (main && ['close', 'extreme'].includes(d.shot)) {
     if (main.figure) { const h = new T.Box3().setFromObject(main.o.rig.head); B.copy(h); B.min.y -= (h.max.y - h.min.y) * (d.shot === 'close' ? .95 : .1); }
@@ -291,6 +291,13 @@ function build(d) {
     place(dist, az, el, c); cam.updateMatrixWorld(true);
     let far = 0; for (let k = 0; k < 8; k++) far = Math.max(far, Math.abs(new T.Vector3(k & 1 ? B.min.x : B.max.x, k & 2 ? B.min.y : B.max.y, k & 4 ? B.min.z : B.max.z).project(cam).x));
     if (far < (d.shot === 'medium' && someone ? 1.06 : .97)) break; dist *= Math.min(1.25, far / .95);
+  }
+  if (E.kind === 'crack' && hit) {  // dark lines that run over the thing, on the side of the camera
+    place(dist, az, el, c); cam.updateMatrixWorld(true);
+    const b = boxOf(hit), m = b.getCenter(new T.Vector3()), z = b.getSize(new T.Vector3()), r0 = Math.min(z.x, z.y) / 2, g = new T.Group(), ink = new T.MeshBasicMaterial({color: '#1c0f0a', depthTest: false}), lines = [];
+    m.y -= (z.y / 2 - r0) * .55; g.position.copy(m); g.quaternion.copy(cam.quaternion); g.position.addScaledVector(cam.position.clone().sub(m).normalize(), r0 * 1.02); S.add(g);
+    for (let k = 0; k < 6; k++) { let a = k * 1.05 + .3, x = 0, y = 0; for (let i = 0; i < 4; i++) { const len = r0 * (.17 + .1 * rnd(k * 7 + i)); a += (rnd(k * 5 + i * 3) - .5) * 1.5; const l = new T.Mesh(new T.PlaneGeometry(len * 1.12, r0 * .055 * (1 - i * .2)), ink); l.position.set(x + Math.cos(a) * len / 2, y + Math.sin(a) * len / 2, 0); l.rotation.z = a; l.renderOrder = 9; x += Math.cos(a) * len; y += Math.sin(a) * len; g.add(l); lines.push([l, i]); } }
+    ticks.push(t => lines.forEach(([l, i]) => { l.visible = t > when * .6 + i * .12; }));
   }
   const T0 = Math.max(1, d.seconds), look = c.clone(), follow = main?.figure ? main.o : null, start = follow ? follow.position.clone() : null;
   tick = t => {
