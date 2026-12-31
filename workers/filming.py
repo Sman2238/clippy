@@ -94,7 +94,7 @@ class Filming:
         def work() -> None:
             stage = None
             try:
-                stage = scenes.Stage().__enter__()
+                stage = scenes.stage().__enter__()
                 while not halt.is_set():
                     with lock:
                         if not queue:
@@ -110,7 +110,7 @@ class Filming:
                             log.warning("job %s: scene %d is filmed again", self.job.id, k + 1, exc_info=True)
                             stage.__exit__()
                             stage = None
-                            stage = scenes.Stage().__enter__()
+                            stage = scenes.stage().__enter__()
             finally:
                 if stage:
                     stage.__exit__()
@@ -128,7 +128,7 @@ class Filming:
                 raise VisualError(str(e)) from e
             finally:
                 halt.set()
-        log.info("job %s: filmed %d of %d scenes (%.0f s) in %.0f s with %d browsers", self.job.id, len(todo), total, length, time.monotonic() - began, crew)
+        log.info("job %s: filmed %d of %d scenes (%.0f s) in %.0f s with %d renderers", self.job.id, len(todo), total, length, time.monotonic() - began, crew)
 
     @staticmethod
     def _tidy_up(folder: Path) -> None:

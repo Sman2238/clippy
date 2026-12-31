@@ -77,6 +77,29 @@ These include rounding each shot up to whole seconds. **The default length is ab
 `DAILY_BUDGET_USD` (10): raise it for more than two such videos a day.
 Kling is only used when the sources before it cannot deliver. To prefer it, put `generated` first in `VISUAL_SOURCES`, or ask for "Kling pictures".
 
+### Blender studio (blocky characters, first stage)
+
+`SCENE_RENDERER=blender` films the same scene descriptions with Blender instead of the browser. `tools/blender/` holds one reusable character (six blocks on a skeleton; clothes, hair, skin,
+colours, size and face are options), its moves (idle, walk, run, jump, wave, talk, turn, sit and a few held poses), one set (a village: snow or green, day, dawn, sunset or night) and the
+cameras (wide, medium, close, extreme, low, high, over the shoulder; push, pull, slide, orbit, rise, shake). Positions, turning towards each other, move changes, blinking, mouth and camera distance are decided by code.
+
+What it does not have yet: other places (they are played in the village), animals and creatures (played by people), most things (only bench and present; the rest is left out and logged),
+weather other than snow, floating labels. Therefore the browser is still the default.
+
+Setting it up by hand (the installer does not do it yet), about 1 GB:
+
+```bash
+sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+```
+```bash
+uv venv -p 3.13 /opt/auto-clipper/models/blender
+```
+```bash
+uv pip install -p /opt/auto-clipper/models/blender/bin/python bpy==5.2.6
+```
+
+Speed without a graphics card, measured on 4 cores: about 0.6 s per picture, that is 16 s of work for each second of film; a two-minute story takes roughly half an hour to film. `SCENE_FPS=15` makes it a third shorter.
+
 ## Script
 
 Stories follow the form that works best for this kind of video: one strange rule of the world, short examples, a personal stake, a clue planted early, a turn that

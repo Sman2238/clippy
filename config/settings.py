@@ -84,6 +84,8 @@ class Settings(BaseSettings):
 
     # --- autonomous videos: where pictures come from, in this order. Sources without a key or budget are skipped.
     visual_sources: CsvStrs = ["scenes", "library", "stock", "generated"]  # free ones first
+    scene_renderer: Literal["browser", "blender"] = "browser"  # who draws the 3D scenes; blender = blocky characters, still being extended
+    blender_python: str = ""                      # Python with the bpy package; empty = models_dir/blender/bin/python
     scene_fps: Literal[12, 15, 24, 30] = 24     # pictures per second of the 3D scenes; fewer = made faster, moves less smoothly
     kling_api_key: SecretStr | None = None      # from Kling's developer platform; preferred over fal.ai when both are set
     kling_base_url: str = "https://api-singapore.klingai.com"

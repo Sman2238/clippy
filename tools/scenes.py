@@ -245,6 +245,9 @@ def browser_home() -> Path | None:
 
 def problem() -> str | None:
     """Why scenes cannot be made here."""
+    if get_settings().scene_renderer == "blender":
+        from tools import blocky
+        return blocky.problem()
     root = browser_home() or Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path.home() / ".cache/ms-playwright")
     if not any(root.glob("chromium_headless_shell-*")):
         return "the 3D renderer is not installed (run the installer again)"
@@ -255,9 +258,20 @@ def problem() -> str | None:
     return None
 
 
+def _studio() -> list:
+    from tools import blocky
+    return ["blender", blocky.VERSION] if get_settings().scene_renderer == "blender" else []
+
+
+def stage() -> Stage:
+    """The renderer chosen in the settings; both take the same descriptions."""
+    from tools import blocky
+    return blocky.Studio() if get_settings().scene_renderer == "blender" else Stage()
+
+
 def name_of(desc: dict) -> str:
     """The same description always gives the same film, so a finished one is not made again."""
-    return hashlib.sha256(json.dumps([VERSION, SIZE, get_settings().scene_fps, desc], sort_keys=True).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([VERSION, *_studio(), SIZE, get_settings().scene_fps, desc], sort_keys=True).encode()).hexdigest()[:32]
 
 
 class Stage:
