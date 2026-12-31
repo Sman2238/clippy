@@ -97,12 +97,29 @@ def fallen(t, n):
     return body(right=(0, 1.2 * k), left=(0, 1.2 * k), spread=.03 + .22 * k) | {"root": (1.5 * k, 0, 0), "lift": .5 * k}
 
 
-MOVES = {f.__name__: f for f in (idle, walk, run, jump, wave, talk, sit, turn, point, sorrow, tremble, hold, cheer, fallen)}
+def lying(t, n):
+    b = s(t * 2.0)
+    return fallen(9, n) | {"squash": 1 + .012 * b, "head": (.03 * b, 0, .1 * s(t * .9))}
+
+
+def snooze(t, n):
+    """Asleep on a seat: the head sinks, and jerks up now and then."""
+    k = (t % 2.6) / 2.6
+    return sit(0, n) | {"head": (.1 + .42 * ease(k, 0, .8) - .42 * ease(k, .88, .97), .12, 0), "torso": (.1 + .05 * ease(k, 0, .8) - .05 * ease(k, .88, .97), .05, 0)}
+
+
+def throw(t, n):
+    """Far back, then forward."""
+    back, go = ease(t, 0, .45), ease(t, .5, .66)
+    return body(lean=-.16 * back + .42 * go, twist=-.3 * back + .55 * go, head=(.05, 0, .1 * back), right=(2.2 * back - .9 * go, .25 * back), left=(.7 * back - .9 * go, .15), legs=(-.3 * back + .1 * go, .35 * back), lift=-.03 * back)
+
+
+MOVES = {f.__name__: f for f in (idle, walk, run, jump, wave, talk, sit, turn, point, sorrow, tremble, hold, cheer, fallen, lying, snooze, throw)}
 SPEED = {"walk": 2.6, "run": 6.4}  # blocks per second, matched to the steps
 # every action word of the agent's scene descriptions -> the closest move
 ACTIONS = {"stand": "idle", "look_around": "idle", "look_up": "idle", "look_down": "sorrow", "wave": "wave", "walk": "walk", "run": "run", "sneak": "walk", "jump": "jump", "dance": "cheer", "cheer": "cheer",
-           "point": "point", "reach": "hold", "hold": "hold", "show": "point", "cry": "sorrow", "laugh": "cheer", "tremble": "tremble", "hide": "tremble", "sit": "sit", "sleep": "fallen", "fall": "fallen",
-           "kneel": "sorrow", "fight": "point", "creep": "idle", "work": "hold", "hug": "hold", "clap": "hold", "nod": "talk", "read": "hold"}
+           "point": "point", "reach": "hold", "hold": "hold", "show": "point", "cry": "sorrow", "laugh": "cheer", "tremble": "tremble", "hide": "tremble", "sit": "sit", "sleep": "lying", "fall": "fallen",
+           "kneel": "sorrow", "fight": "throw", "creep": "idle", "work": "hold", "hug": "hold", "clap": "hold", "nod": "talk", "read": "hold"}
 
 
 def mix(a, b, k):

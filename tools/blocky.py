@@ -22,7 +22,7 @@ from tools.ffmpeg import Cancelled, encode_jpegs
 
 log = logging.getLogger(__name__)
 STUDIO = Path(__file__).parent / "blender" / "studio.py"
-VERSION = 1
+VERSION = 3
 SIZE = (720, 1280)
 
 

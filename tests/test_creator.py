@@ -373,3 +373,14 @@ def test_a_script_that_ends_quietly_is_written_again(fakes):
     t = write()
     asked = [r["messages"][0]["content"] for r in fakes.claude_requests if r["output_config"]["format"]["schema"]["title"] == "Draft"]
     assert len(asked) == 2 and "climax 4/10" in asked[1] and "End at the peak" in asked[1] and t.scores["climax"] == 8
+
+
+def test_a_comedy_may_open_with_its_whole_joke():
+    from agent.creator import Draft, DraftSentence, _check
+    line = lambda text: DraftSentence(text=text, show="x", search="x", beat="build", delivery="neutral", speaker="narrator", sound=None)  # noqa: E731
+    draft = lambda first: Draft(premise="p", title="t", description="d", hashtags=[], fictional=True, mood="funny", look="x", sentences=[line(first), line("You take a number."), line("Ninety-nine.")])  # noqa: E731
+    joke = "You're so tired that your bank gets robbed, and you think the robber works there."
+    n = lambda d: sum(len(x.text.split()) for x in d.sentences)  # noqa: E731
+    assert _check(draft(joke), n(draft(joke)), [], False) == []
+    long = "In this quiet little town the bank gets robbed and people think the robber works there."
+    assert any("first sentence" in p for p in _check(draft(long), n(draft(long)), [], False))

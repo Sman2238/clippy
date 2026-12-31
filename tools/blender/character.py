@@ -19,7 +19,7 @@ JOINTS = {"root": ((0, 0, 0), (0, 0, 1)), "torso": ((0, 0, HIP), (0, 0, NECK)), 
           "arm.R": ((-1.5, 0, SHOULDER), (-1.5, 0, 2)), "arm.L": ((1.5, 0, SHOULDER), (1.5, 0, 2)), "leg.R": ((-.5, 0, HIP), (-.5, 0, 0)), "leg.L": ((.5, 0, HIP), (.5, 0, 0))}
 # brows: (tilt, height), eyes: open / wide / shut, mouth
 FACES = {"neutral": ((0, 0), "open", "smile"), "happy": ((.08, .02), "open", "grin"), "laughing": ((.05, .05), "shut", "laugh"), "surprised": ((.1, .09), "wide", "o"),
-         "angry": ((-.42, -.05), "open", "frown"), "sad": ((.36, .02), "open", "frown"), "scared": ((.4, .09), "wide", "scream")}
+         "angry": ((-.42, -.05), "open", "frown"), "sad": ((.36, .02), "open", "frown"), "scared": ((.4, .09), "wide", "scream"), "asleep": ((0, -.02), "down", "flat"), "evil": ((-.42, -.05), "open", "grin")}
 
 
 def rgb(color):
@@ -178,6 +178,10 @@ def hair(style, color, rig):
     # a cap that leaves the face free: the crown, and the back and sides down to the ears
     add("hair cap", block((w + .1, d + .1, .5), (0, .03, top - .02)), color, rig, "head", bevel=.17)
     add("hair back", block((w + .1, .5, .92 if style != "long" else 1.75), (0, d / 2 - .17, mid + (.12 if style != "long" else -.3))), color, rig, "head", bevel=.13)
+    if style == "under hat":  # only the back and the sides look out
+        for s in (-1, 1):
+            add("hair side", block((.13, .7, .5), (s * (w / 2 + .02), .12, mid + .12), (1, .8)), color, rig, "head", bevel=.055)
+        return
     bm, rnd = bmesh.new(), random.Random(7)
     if style in ("messy", "spiky"):
         rows = [(14, 15, .5, .42), (40, 12, .6, .46), (64, 8, .62, .46), (88, 4, .5, .42)]
@@ -238,6 +242,7 @@ def face(rig, skin):
         part("eye.wide", oval(.19, .38), (x, mid + .02))
         part("eye.wide light", oval(.07, .12), (x + .03, mid + .11), "#ffffff", 1)
         part("eye.shut", arc(.27, -.1, .06), (x, mid))
+        part("eye.down", arc(.27, .1, .06), (x, mid - .02))
         part("brow." + ("L" if s > 0 else "R"), arc(.32, -.03, .07), (x, mid + .265))
     low = mid - .31
     part("mouth.smile", arc(.4, .1, .05), (0, low + .05))
@@ -260,6 +265,7 @@ class Character:
     """look: skin, shirt, trousers, shoes, hair, hair_color, outfit (hoodie / shirt / jacket / dress), size."""
 
     def __init__(self, name, look):
+        from props import wear
         self.name = name
         k = lambda key, default: look.get(key) or default  # noqa: E731
         self.scale = {"small": .72, "normal": 1.0, "big": 1.25, "giant": 1.8}[k("size", "normal")]
@@ -268,7 +274,8 @@ class Character:
         self.rig = rig = self._skeleton(name)
         part = lambda n, bm, c, bone, **q: add(f"{name} {n}", bm, c, rig, bone, **q)  # noqa: E731
         w, d, h = HEAD
-        part("head", block((w, d, h), (0, 0, NECK + h / 2)), skin, "head", bevel=.17, segments=5)
+        masked = look.get("extra") == "ski_mask"
+        part("head", block((w, d, h), (0, 0, NECK + h / 2)), "#262a35" if masked else skin, "head", bevel=.17, segments=5)
         part("torso", block((2, 1, NECK - HIP), (0, 0, (NECK + HIP) / 2), (1.03, 1.03)), shirt, "torso", bevel=.07)
         for s, side in ((-1, "R"), (1, "L")):
             x = s * 1.5
@@ -300,14 +307,26 @@ class Character:
         if outfit == "shirt":
             part("stripe", block((2.05, 1.05, .34), (0, 0, 3.05)), "#f1f1f5", "torso", bevel=.06)
             part("collar", block((.95, .8, .12), (0, -.04, NECK - .01)), "#f1f1f5", "torso", bevel=.05)
+        if outfit == "uniform":
+            part("belt", block((2.09, 1.09, .2), (0, 0, 2.16)), "#1b1719", "torso", bevel=.05)
+            part("buckle", block((.34, .08, .24), (0, -.56, 2.16)), "#f2b01e", "torso", bevel=.03)
+            part("collar", block((1.0, .85, .14), (0, -.04, NECK - .01)), shirt, "torso", bevel=.05)
+            part("star", flat(star(.24), (.55, -.525, 3.4)), "#f2b01e", "torso").visible_shadow = False
+            for z in (3.6, 3.2, 2.8):
+                part("button", block((.1, .05, .1), (0, -.52, z)), "#f2b01e", "torso", bevel=.02)
         if outfit == "dress":
             part("skirt", block((2.1, 1.12, 1.0), (0, 0, 1.75), (1.28, 1.5)), shirt, "torso", bevel=.09)
             part("belt", block((2.09, 1.09, .16), (0, 0, 2.26)), "#f1f1f5", "torso", bevel=.05)
-        hair(k("hair", "messy"), HAIR[k("hair_color", "brown")], rig)
+        style, paint_ = k("hair", "messy"), HAIR.get(k("hair_color", "brown"), "#43200f")
+        self.missing = wear(part, {**look, "skin_color": skin, "hair_paint": paint_})
+        hatted = look.get("hat") not in (None, "none", *self.missing)
+        if not masked:
+            hair("under hat" if hatted and style != "none" else style, paint_, rig)
         bpy.context.view_layer.update()
         for b in JOINTS:  # one mesh per joint; the hair apart, as it throws no shadow on the face
             merge([o for o in rig.children if o.parent_bone == b and "locks" not in o.name], f"{name} {b}")
         self.parts = face(rig, skin)
+        self.body = list(rig.children)
         self.base = {o: o.location.copy() for os in self.parts.values() for o in os}
         self.rest = {b: rig.data.bones[b].matrix_local.to_3x3() for b in JOINTS}
         self._shown = None
@@ -356,7 +375,7 @@ class Character:
     def express(self, name, frame, blink=False, mouth=None, opening=1.0):
         """Shows one face. While talking the mouth is `talk`, opened more or less."""
         (tilt, up), eyes, normal = FACES[name]
-        eyes, mouth = "shut" if blink else eyes, mouth or normal
+        eyes, mouth = "down" if blink else eyes, mouth or normal
         state = (name, eyes, mouth, round(opening, 2))
         if state == self._shown:
             return

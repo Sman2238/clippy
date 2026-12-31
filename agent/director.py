@@ -32,6 +32,7 @@ a figure that sits or sleeps needs the chair, sofa or bed at its own `where`.
 - Action must be visible: running, fighting, hiding, falling, fire, lightning, explosions, a monster approaching. Show the danger itself, big and from below, not only the scared face.
 - The last quarter is the climax. Stay in one place, cut between the danger, the hero and what is at stake, all close or low; use danger, spooky or cold light, `move` shake or push_in, and `happens` often. \
 The last scene is the strongest picture of the film: something huge, face to face, or the shock on a face. Never people walking away.
+- In a comedy about "you", "you" are a figure of the cast, seen in most scenes, always calm, sleepy or happy, while everybody else is scared or angry in the same picture. Stay in one or two places. Cut straight between the two who talk; after a shout, show the calm face, close and still. Its last scene is the final joke and may be a face.
 - Faces change with the story. `happens` is for sentences in which something suddenly changes; leave it at none for most.
 - Words on signs, screens, letters and doors are at most 24 characters and only appear where the story needs them.
 - Light carries the mood, but the picture must stay readable: use dark rarely.

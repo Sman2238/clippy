@@ -49,13 +49,15 @@ def test_the_renderer_is_a_setting(monkeypatch):
 def test_blender_films_a_scene_and_can_be_cancelled(tmp_path):
     seen = []
     a = scenes.clean(scene(place="village", time="night", weather="snow", figures=[actor(action="wave", facing="camera")]), [figure()], 1)
-    b = scenes.clean(scene(place="village", time="day", figures=[actor(action="run", facing="right")]), [figure()], 1)
+    b = scenes.clean(scene(place="shop", time="day", light="danger", figures=[actor(action="hold", holds="suitcase", label="-$4", facing="camera")], things=[scenes.Thing(kind="sign", color="gold", where="back", words="BANK", shows="", glow=False)]), [figure(extra="ski_mask", hat="none")], 1)
     with blocky.Studio() as s:
         s.film(a, tmp_path / "a.mp4", seen.append)
         s.film(b, tmp_path / "b.mp4")  # the same process, another set
+        s.film(scenes.clean(scene(place="city", time="day", figures=[actor(action="fight", holds="suitcase", facing="right")], things=[scenes.Thing(kind="car", color="white", where="back", words="", shows="", glow=True)]), [figure()], 1), tmp_path / "d.mp4")
         with pytest.raises(Cancelled):
             s.film(a, tmp_path / "c.mp4", cancelled=lambda: True)
     i = probe(tmp_path / "a.mp4")
     assert (i.width, i.height, round(i.fps)) == (720, 1280, 24) and abs(i.duration - 1) < 0.05 and seen[-1] == 1 and not (tmp_path / "c.mp4").exists()
     fa, fb = ([f.astype(int) for f in read_frames(tmp_path / n, width=90, height=160)] for n in ("a.mp4", "b.mp4"))
     assert np.abs(fa[0] - fa[-1]).mean() > 1 and np.abs(fa[0] - fb[0]).mean() > 15 and fb[0][:40].mean() > fa[0][:40].mean() + 30  # it moves; day is brighter than night
+    assert probe(tmp_path / "d.mp4").duration > .9

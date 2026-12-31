@@ -79,12 +79,15 @@ Kling is only used when the sources before it cannot deliver. To prefer it, put 
 
 ### Blender studio (blocky characters, first stage)
 
-`SCENE_RENDERER=blender` films the same scene descriptions with Blender instead of the browser. `tools/blender/` holds one reusable character (six blocks on a skeleton; clothes, hair, skin,
-colours, size and face are options), its moves (idle, walk, run, jump, wave, talk, turn, sit and a few held poses), one set (a village: snow or green, day, dawn, sunset or night) and the
-cameras (wide, medium, close, extreme, low, high, over the shoulder; push, pull, slide, orbit, rise, shake). Positions, turning towards each other, move changes, blinking, mouth and camera distance are decided by code.
+`SCENE_RENDERER=blender` films the same scene descriptions with Blender instead of the browser. `tools/blender/` holds one reusable character (six blocks on a skeleton; clothes, hair, skin, hats,
+glasses, colours, size and face are options), its moves (idle, walk, run, jump, wave, talk, turn, sit, throw, fall, doze and a few held poses), three sets and the cameras (wide, medium, close, extreme, low,
+high, over the shoulder; push, pull, slide, orbit, rise, shake). Positions, turning towards each other, move changes, blinking, mouth and camera distance are decided by code.
 
-What it does not have yet: other places (they are played in the village), animals and creatures (played by people), most things (only bench and present; the rest is left out and logged),
-weather other than snow, floating labels. Therefore the browser is still the default.
+- Sets: a village (snow or green), a hall with a counter (bank, shop, office) and a street with a public building. All other places are played in one of them.
+- Things: seats, table, box, present, plant, sign, clock, car (glowing = police), money bag, and in the hand letter, coin, phone, medal, book, lantern, key. Others are left out and logged.
+- Not yet: animals and creatures (played by people), weather other than snow and confetti, most hats besides cap, beanie, top hat and Santa hat.
+
+Therefore the browser is still the default.
 
 Setting it up by hand (the installer does not do it yet), about 1 GB:
 
@@ -101,6 +104,8 @@ uv pip install -p /opt/auto-clipper/models/blender/bin/python bpy==5.2.6
 Speed without a graphics card, measured on 4 cores: about 0.6 s per picture, that is 16 s of work for each second of film; a two-minute story takes roughly half an hour to film. `SCENE_FPS=15` makes it a third shorter.
 
 ## Script
+
+Stories come in two forms: a strange rule with growing danger (scary, mysterious, sad, epic), and a comedy in which "you" completely misunderstand a disaster (funny, and the default without a clear mood).
 
 Stories follow the form that works best for this kind of video: one strange rule of the world, short examples, a personal stake, a clue planted early, a turn that
 changes the meaning of what came before. A danger grows in steps, and the video ends on its climax: the last sentence is the most intense moment, with nothing after it. A second look at the script scores hook, story and climax separately; a script that ends quietly is written again. The music grows with the story. Sentences are short, so the picture changes often.

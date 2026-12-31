@@ -142,6 +142,7 @@ export function person(f, hat) {
   const top = new T.Group(); top.scale.setScalar(1.17); top.position.y = -.06; h.add(top); hat(top, f.hat, mat(f.hat_color), .6);
   const brow = f.hair_color === 'white' || f.hair_color === 'gray' ? '#8a868a' : f.hair_color === 'blond' ? '#9a6a20' : f.hair === 'none' ? '#4a3026' : shade(HAIR[f.hair_color] || HAIR.brown, .75);
   g.paint = facePlane(h, {brow, moustache: f.extra === 'moustache', glasses: f.extra === 'glasses', deep: f.skin === 'dark' || f.skin === 'brown', rosy: kid});
+  if (f.extra === 'ski_mask') { for (const [hh, y] of [[.3, .53], [.14, .06]]) box(h, .7, hh, .68, '#262a35', 0, y, 0, .06); for (const s of [-1, 1]) box(h, .07, .3, .68, '#262a35', s * .32, .3, 0, .03); }
   if (f.extra === 'sunglasses') { for (const s of [-1, 1]) box(h, .24, .17, .03, '#14141c', s * .14, .3, .315, .04); box(h, .6, .035, .035, '#14141c', 0, .37, .315, .01); }
   if (f.extra === 'beard') { const m = mat(HAIR[f.hair_color] || HAIR.white, {roughness: .9}); box(h, .6, .2, .12, m, 0, .02, .27, .06); for (const s of [-1, 1]) box(h, .1, .3, .2, m, s * .32, .14, .16, .04); }
   if (f.extra === 'cape') { const c = box(b, .72, .92, .05, f.hat_color, 0, .68, -.23, .02); c.rotation.x = .12; g.cape = c; }

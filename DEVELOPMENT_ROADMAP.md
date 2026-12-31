@@ -17,7 +17,7 @@
 | 13 Gaming Story Mode | done with real local voice, alignment and rendering on synthetic gameplay | `test_story*.py`, `test_processes.py` |
 | 14 Autonomous videos | done; Claude, Kling, fal.ai, Pexels and hosted voices only against local stand-ins | `test_creator*.py`, `test_processes.py` |
 | 15 3D scenes, second look: drawn faces, outfits, town, speaking parts, long stories | done with the real renderer; Claude's directing only against a stand-in, browser download in the installer untested | `test_scenes.py` |
-| 16 Blender studio | first stage: one character, 14 moves, one set, demo through the whole pipeline; not the default yet | `test_blocky.py` |
+| 16 Blender studio | one character, 17 moves, three sets, some things; two videos through the whole pipeline; not the default yet | `test_blocky.py` |
 
 ## TODO
 

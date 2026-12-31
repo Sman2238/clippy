@@ -15,12 +15,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 import bpy  # noqa: E402
 from mathutils import Vector  # noqa: E402
 
+import props  # noqa: E402
 import sets  # noqa: E402
 from character import FACES, Character  # noqa: E402
 from moves import ACTIONS, MOVES, SPEED, ease, mix  # noqa: E402
 
 SPOTS = {"center": (0, 0), "left": (-2.5, 0), "right": (2.5, 0), "back": (0, 4), "back_left": (-3.8, 4), "back_right": (3.8, 4), "far": (0, 9), "front_left": (-2.1, -2.6), "front_right": (2.1, -2.6)}
-FACE = {"evil": "angry", "asleep": "laughing", "loving": "happy", "crying": "sad"}
+FACE = {"loving": "happy", "crying": "sad"}
 VIEW = {"wide": 12.5, "medium": 7.6, "close": 3.7, "extreme": 2.5, "low": 7.0, "high": 8.5, "over_shoulder": 6.0}  # height of the picture at the subject, in blocks
 FOV = math.radians(36)
 FADE = .22  # seconds from one move to the next
@@ -39,8 +40,12 @@ def act(who, plan, shot, first, fps):
     if facing == "other" and others:
         d = others[0] - spot
         turn = math.atan2(d.x, -d.y)
-        turn -= .45 * math.copysign(1, turn) if .8 < abs(turn) < 2.4 else 0  # a little towards the camera, so the face stays visible
+        turn -= .75 * math.copysign(1, turn) if .8 < abs(turn) < 2.4 else 0  # a little towards the camera, so the face stays visible
     move = ACTIONS.get(plan["action"], "idle")
+    if move == "sit" and plan["face"] == "asleep":
+        move = "snooze"
+    if move == "idle" and plan["holds"]:
+        move = "hold"
     if move == "idle" and plan["talks"]:
         move = "talk"
     parts, spin = [(0.0, move)], None
@@ -55,7 +60,20 @@ def act(who, plan, shot, first, fps):
         a = turn + (math.pi * ease(t, spin, spin + .6) if spin is not None else 0)
         return spot + forward(turn) * speed * (t - seconds * .6), a
 
-    phase = plan["index"] * .37
+    phase, extra = plan["index"] * .37, []
+    gone, flying, away = [], [], round(.58 * fps)
+    name_tag = props.label(plan["label"]) if plan.get("label") else None
+    if name_tag:
+        extra.append(name_tag)
+    if plan["holds"]:
+        both = move in ("hold", "idle", "talk")
+        extra += props.give(who, plan["holds"]["kind"], plan["holds"]["color"], both) or []
+        if move == "throw":  # it leaves the hand and flies on
+            for o in extra:
+                if o is not name_tag:
+                    gone.append(o)
+            for o in props.thing(plan["holds"]["kind"], plan["holds"]["color"], 0, 0) or []:
+                flying.append(o)
     for i in range(n + 1):
         t = i / fps
         k = max(j for j, (t0, _) in enumerate(parts) if t >= t0)
@@ -67,6 +85,9 @@ def act(who, plan, shot, first, fps):
         p, a = at(t)
         who.place(p.x, p.y, a, first + i)
         who.pose(pose, first + i)
+        if name_tag:
+            name_tag.location = (p.x, p.y, (5.95 if plan["hair"] in ("none", "long", "bun", "ponytail") or plan["hat"] != "none" else 6.35) * who.scale + pose.get("lift", 0) * who.scale + .06 * math.sin(t * 3))
+            name_tag.keyframe_insert("location", frame=first + i)
         blink = (t + 1.3 + phase) % 3.1 < .11
         mouth, opening = None, 1.0
         if plan["talks"] and t < seconds - .15:
@@ -74,10 +95,23 @@ def act(who, plan, shot, first, fps):
             mouth = "talk" if plan["face"] in ("happy", "laughing", "neutral") else "o"  # nobody tells sad news with a grin
             mouth, opening = (mouth, round(.4 + .7 * loud, 1)) if loud > .3 else ("flat", 1.0)
         who.express(plan["face"], first + i, blink, mouth, opening)
-    for hidden, f in ((False, first), (True, first + n)):
-        for o in who.rig.children:
+    for hidden, f in ((True, 0), (False, first), (True, first + n)):
+        for o in {*who.body, *extra}:
             o.hide_render = hidden
             o.keyframe_insert("hide_render", frame=f)
+    for o in gone:
+        o.hide_render = True
+        o.keyframe_insert("hide_render", frame=first + away)
+    for o in flying:
+        for f, hidden in ((0, True), (first + away, False), (first + n, True)):
+            o.hide_render = hidden
+            o.keyframe_insert("hide_render", frame=f)
+        for i in range(away, n + 1):
+            t = (i - away) / fps
+            p = spot + forward(turn) * (1.6 + 15 * t)
+            o.location, o.rotation_euler = (p.x, p.y, max(.1, 4.4 + 4.5 * t - 9 * t * t)), (t * 7, 0, turn)
+            o.keyframe_insert("location", frame=first + i)
+            o.keyframe_insert("rotation_euler", frame=first + i)
     return at
 
 
@@ -85,7 +119,8 @@ def aim(shot, cast, plans, tracks, first, fps):
     """Chooses where the camera stands for this shot, and moves it."""
     names = list(plans)
     near = [k for k in names if not k[-1].isdigit()] or names  # not the crowd
-    main = shot["focus_name"] if shot["focus_name"] in plans else names[0] if names else None
+    target = shot["focus_thing"]
+    main = shot["focus_name"] if shot["focus_name"] in plans else names[0] if names and not target else None
     kind, move, seconds = shot["shot"], shot["move"], shot["seconds"]
     n = round(seconds * fps)
     cam = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
@@ -98,12 +133,18 @@ def aim(shot, cast, plans, tracks, first, fps):
     view = VIEW[kind] * (size if kind in ("close", "extreme") else max(.8, size))
     if kind == "medium" and any(plans[k]["action"] in ("wave", "show") for k in near):
         view *= 1.14  # room for the hand
+    if main and plans[main]["label"] and kind != "wide":
+        view *= 1.35 if kind in ("close", "extreme") else 1.12
+    if kind == "wide" and any(t["kind"] == "car" for t in shot["things"]):
+        view *= 1.35
     group = [tracks[k](seconds * .5)[0] for k in near] if kind in ("wide", "medium", "low") else []
     turn = tracks[main](seconds * .75)[1] if main else 0
     angle = {"wide": .1, "medium": .3, "close": .28, "extreme": .12, "low": .3, "high": .25, "over_shoulder": .35}[kind] * side
     if main and .4 < abs(turn) < 2.7:
         angle = math.copysign(min(.75, abs(turn) * .5), turn)  # go to the side somebody looks to
     lift = {"wide": .2, "medium": .1, "close": .03, "extreme": .0, "low": -.2, "high": .5, "over_shoulder": .1}[kind]
+    if main and plans[main]["action"] in ("fall", "sleep") and kind != "wide":
+        lift, view = max(lift, .42), view * 1.2
     behind = None
     if kind == "over_shoulder" and main:
         o = next((k for k in names if k != main), None)
@@ -111,10 +152,17 @@ def aim(shot, cast, plans, tracks, first, fps):
 
     def centre(t):
         if not main:
-            return Vector((0, 0, 2.5)), view
-        p = tracks[main](t)[0]
+            x, y = SPOTS[target["where"]] if target else (0, 0)
+            return Vector((x, y, {"sign": 7.6, "poster": 7.6, "clock": 7.4, "car": 2.0}.get(target["kind"], 1.3) if target else 2.5)), view * (1.3 if target and target["kind"] == "car" else 1)
+        p, facing = tracks[main](t)
+        if plans[main]["action"] in ("fall", "sleep") and kind != "wide":
+            p = p + forward(facing) * 2.2 * size  # the head lies there
         leap = 1.0 if kind not in ("close", "extreme") and any(plans[k]["action"] in ("jump", "cheer", "dance") for k in near) else 0
         z = {"wide": 4.3, "close": 4.42, "extreme": 4.55, "low": 3.0}.get(kind, 2.85) * size
+        if plans[main]["action"] in ("fall", "sleep") and kind != "wide":
+            z = 1.0 * size
+        elif plans[main]["label"] and kind != "wide":  # room for the number
+            z += (.75 if kind in ("close", "extreme") else .6) * size
         if plans[main]["action"] == "sit":
             z -= .3 * size
         if len(group) > 1:
@@ -152,7 +200,7 @@ def aim(shot, cast, plans, tracks, first, fps):
             to.z = 0
             ahead, right = to.normalized(), Vector((to.y, -to.x, 0)).normalized()
             s = cast[behind[0]].scale
-            eye = p - ahead * (6.8 - .7 * u) * s + right * 1.7 * side * s + Vector((0, 0, 5.4 * s))
+            eye = p - ahead * (6.8 - .7 * u) * s + right * 2.1 * side * s + Vector((0, 0, 5.4 * s))
             look = p + to + Vector((0, 0, 3.6 * (size if behind[1] is None else 1))) - right * .1 * side
         eye.z = max(.45, eye.z)
         if move == "shake":
@@ -184,11 +232,12 @@ def prepare(shot):
     spots = {f["name"]: Vector((*SPOTS[f["where"]], 0)) for f in figures}
     kind, on = shot["event"]["kind"], shot["event"]["on"]
     for i, f in enumerate(figures):
-        plans[f["name"]] = {**f, "index": i, "others": [p for k, p in spots.items() if k != f["name"]], "event": kind if on == f"figure:{i}" else "", "face": f["face"] if f["face"] in FACES else FACE.get(f["face"], "neutral")}
+        plans[f["name"]] = {"holds": None, "label": "", **f, "index": i, "others": [p for k, p in spots.items() if k != f["name"]], "event": kind if on == f"figure:{i}" else "", "face": f["face"] if f["face"] in FACES else FACE.get(f["face"], "neutral")}
     if shot["shot"] == "over_shoulder" and len(figures) == 1:
         plans[figures[0]["name"]]["facing"] = "away"
     where, _, i = shot["focus"].partition(":")
     shot["focus_name"] = figures[int(i)]["name"] if where == "figure" else ""
+    shot["focus_thing"] = shot["things"][int(i)] if where == "thing" else None
     return plans
 
 
@@ -199,9 +248,9 @@ NEIGHBOURS = [dict(color=c, second=t, outfit=o, hair=h, hair_color=k, skin=s, si
 
 def look_of(f):
     """The agent's words for a figure -> the options of the base character."""
-    outfit = {"hoodie": "hoodie", "sweater": "hoodie", "pajamas": "hoodie", "suit": "jacket", "coat": "jacket", "uniform": "jacket", "dress": "dress"}.get(f["outfit"], "shirt")
+    outfit = {"hoodie": "hoodie", "sweater": "hoodie", "pajamas": "hoodie", "suit": "jacket", "coat": "jacket", "uniform": "uniform", "dress": "dress"}.get(f["outfit"], "shirt")
     style = {"spiky": "spiky", "curly": "messy", "short": "messy", "long": "long", "ponytail": "long", "bun": "neat", "none": "none"}[f["hair"]]
-    return {"skin": f["skin"], "shirt": f["color"], "trousers": f["second"], "shoes": f.get("shoes", "white"), "hair": style, "hair_color": f["hair_color"], "outfit": outfit, "size": f["size"]}
+    return {"skin": f["skin"], "shirt": f["color"], "trousers": f["second"], "shoes": f.get("shoes", "white"), "hair": style, "hair_color": f["hair_color"], "outfit": outfit, "size": f["size"], "hat": f["hat"], "hat_color": f["hat_color"], "extra": f["extra"]}
 
 
 def set_keys():
@@ -240,7 +289,7 @@ def main(job):
     first_shot = shots[0]
     if any((s["place"], s["time"], s["weather"] == "snow") != (first_shot["place"], first_shot["time"], first_shot["weather"] == "snow") for s in shots):
         raise SystemExit("one job films in one place at one time of day")
-    sets.build(first_shot["place"], first_shot["time"], first_shot["weather"])
+    sets.build(first_shot["place"], first_shot["time"], first_shot["weather"], first_shot["mood"])
     sc = settings(job["size"], fps, job.get("samples", 1))
     cast, frame, missing = {}, 1, set()
     for shot in shots:
@@ -248,24 +297,43 @@ def main(job):
         for name, p in plans.items():
             if name not in cast:
                 cast[name] = Character(name, job.get("cast", {}).get(name) or look_of(p))
-                for o in cast[name].rig.children:
+                for o in cast[name].body:
                     o.hide_render = True
                     o.keyframe_insert("hide_render", frame=0)
         last = frame + round(shot["seconds"] * fps) - 1
         tracks = {name: act(cast[name], p, shot, frame, fps) for name, p in plans.items()}
-        things = [(t["kind"], t["color"], *SPOTS[t["where"]]) for t in shot["things"]]
-        things = [t for t in things if t[0] not in ("chair", "sofa")] + [("bench", "brown", *SPOTS[p["where"]]) for p in plans.values() if p["action"] == "sit"]
-        for kind, color, x, y in things:
-            made = sets.thing(kind, color, x, y + (.1 if kind == "bench" else 0))
+        things = [(t["kind"], t["color"], *SPOTS[t["where"]], t["words"], t["glow"]) for t in shot["things"]]
+        seats = {t[2:4] for t in things if t[0] in ("chair", "sofa", "bench")}
+        things += [("bench", "brown", *SPOTS[p["where"]], "", False) for p in plans.values() if p["action"] == "sit" and SPOTS[p["where"]] not in seats]
+        for p in plans.values():
+            missing |= cast[p["name"]].missing | ({p["holds"]["kind"]} if p["holds"] and p["holds"]["kind"] not in props.HELD else set())
+        for kind, color, x, y, text, glow in things:
+            if kind == "car":  # needs more room than a figure
+                x, y = x * 1.5, y + 2.2
+                if any(SPEED.get(ACTIONS.get(p["action"])) and p["facing"] in ("camera", "away") and abs(SPOTS[p["where"]][0] - x) < 4 for p in plans.values()):
+                    x += 5.2 if x >= 0 else -5.2  # out of the way of whoever runs there
+            made = props.thing(kind, color, x, y + (.1 if kind in ("chair", "sofa", "bench") else 0), .35 * math.copysign(1, x) if kind == "car" and x else 0, text, glow)
             if not made:
                 missing.add(kind)
             for o in made or []:
                 for f, hidden in ((0, True), (frame, False), (last + 1, True)):
                     o.hide_render = hidden
                     o.keyframe_insert("hide_render", frame=f)
+        for o in [o for o in bpy.context.scene.objects if "blink" in o]:  # red and blue in turn
+            for f in range(frame, last + 1, 4):
+                o.hide_render = (f // 4) % 2 == (o["blink"] > 0)
+                o.keyframe_insert("hide_render", frame=f)
+        for d in [d for d in bpy.data.lights if "alarm" in d]:
+            for f in range(frame, last + 1):
+                d.energy = 2.8 * (.5 + .5 * math.sin(f / fps * 7)) ** 2
+                d.keyframe_insert("energy", frame=f)
         cam = aim(shot, cast, plans, tracks, frame, fps)
         if shot["weather"] == "snow":
             sets.flakes(frame, last, cam.location.lerp(Vector((0, 0, 3)), .5))
+        elif shot["weather"] == "confetti":
+            sets.flakes(frame, last, cam.location.lerp(Vector((0, 0, 3)), .5), sets.LIGHTS)
+        elif shot["weather"] != "none":
+            missing.add(shot["weather"])
         shot["frames"] = [frame, last]
         frame = last + 1
     set_keys()

@@ -34,7 +34,7 @@ HOST = "http://stage.invalid/"  # answered by us, never looked up
 Kind = Literal["person", "zombie", "skeleton", "ghost", "robot", "alien", "shadow", "monster", "snowman", "chicken", "cat", "dog", "pig", "cow", "wolf", "dragon", "spider"]
 Color = Literal["red", "orange", "yellow", "green", "teal", "blue", "navy", "purple", "pink", "brown", "black", "gray", "white", "gold"]
 Hat = Literal["none", "cap", "beanie", "top_hat", "crown", "helmet", "witch_hat", "santa_hat", "hood", "headphones"]
-Extra = Literal["none", "glasses", "sunglasses", "beard", "moustache", "cape", "backpack", "scarf", "tie"]
+Extra = Literal["none", "glasses", "sunglasses", "beard", "moustache", "cape", "backpack", "scarf", "tie", "ski_mask"]
 Hair = Literal["short", "long", "spiky", "curly", "bun", "ponytail", "none"]
 HairColor = Literal["black", "brown", "blond", "red", "white", "gray", "blue", "pink", "green"]
 Skin = Literal["light", "tan", "brown", "dark"]
@@ -158,7 +158,7 @@ def clean(scene: Scene, cast: list[Figure], seconds: float) -> dict:
             act["action"] = "float"
         if a.action in ("hold", "show") and a.holds not in PORTABLE:
             act["action"] = "reach" if a.action == "hold" else "cheer"
-        act["holds"] = {"kind": a.holds, "color": "gold" if a.holds in ("key", "coin", "crown") else "blue" if a.holds in ("diamond", "potion") else "red", "words": "", "glow": False} if a.holds in PORTABLE else None
+        act["holds"] = {"kind": a.holds, "color": "gold" if a.holds in ("key", "coin", "crown") else "blue" if a.holds in ("diamond", "potion") else "brown" if a.holds == "suitcase" else "red", "words": "", "glow": False} if a.holds in PORTABLE else None
         act["label"] = _words(a.label)[:12]
         if a.action == "read" and not act["holds"]:
             act["holds"] = {"kind": "book", "color": "red", "words": "", "glow": False}
